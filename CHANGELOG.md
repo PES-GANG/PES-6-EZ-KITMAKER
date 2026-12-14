@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.4
+- Fixed cloned kits and missing away/third kits (`p2`, `p3`) in PES 6 GDB folders containing Kitserver combo variants (`pa-2`, `pb-1`, `pb-2`, `pc-2`):
+  - Two-pass slot assignment ensures canonical folders (`pa`/`pb`/`pc`/`pd` → `p1`/`p2`/`p3`/`p4`, `ga`/`gb` → `g1`/`g2`) never collide with variant folders.
+  - Variant folders without their own kit image (`all.png`/`shirt.png`) are skipped instead of creating empty ghost slots that shadowed `pb`/`pc`.
+  - Extra variant folders that do have their own kit texture get unique sequential IDs after the canonical slots.
+  - Also detects `number_back.png` and `number_shorts.png` alongside `num_back.png` and `num_shorts.png`.
+
 ## 0.2.3
 - Fixed club league names and club-to-league mapping to match **PES Editor AIo** (`LeagueGroups.java` + `GdbAssets.java`):
   - Uses the real PES 6 Option File league slots (`[1, 2, 4, 5, 6]` for Premier League, Ligue 1, Serie A, Eredivisie, Primera División) instead of `0..7`.

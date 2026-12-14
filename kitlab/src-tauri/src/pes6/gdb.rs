@@ -71,8 +71,8 @@ pub fn kitlab_slot_to_pes6(slot: &str) -> String {
     }
 }
 
-/// Map PES 6 folder name (`pa`, `pb`, `pc`, `pd`, `ga`, `gb`, `p1`, `px`) -> KitLab slot (`p1`, `p2`, ..., `g1`...).
-pub fn pes6_slot_to_kitlab(folder_name: &str, seq_p: &mut u32, seq_g: &mut u32) -> Option<String> {
+/// Map exact canonical PES 6 folder name (`pa..pz`, `ga..gz`, `p1..p9`, `g1..g9`) -> KitLab slot (`p1..`, `g1..`).
+fn canonical_pes6_slot(folder_name: &str) -> Option<(char, u32, String)> {
     let s = folder_name.trim().to_lowercase();
     if s.is_empty() || s == "masks" || s.starts_with('_') || s.starts_with('.') {
         return None;
@@ -84,27 +84,38 @@ pub fn pes6_slot_to_kitlab(folder_name: &str, seq_p: &mut u32, seq_g: &mut u32) 
     let rest = &s[1..];
     if let Ok(num) = rest.parse::<u32>() {
         if num >= 1 {
-            if first == 'g' {
-                *seq_g = (*seq_g).max(num + 1);
-            } else {
-                *seq_p = (*seq_p).max(num + 1);
-            }
-            return Some(format!("{first}{num}"));
+            return Some((first, num, format!("{first}{num}")));
         }
     }
     if rest.len() == 1 {
         let ch = rest.as_bytes()[0];
         if ch.is_ascii_lowercase() {
             let idx = (ch - b'a') as u32 + 1;
-            if first == 'g' {
-                *seq_g = (*seq_g).max(idx + 1);
-            } else {
-                *seq_p = (*seq_p).max(idx + 1);
-            }
-            return Some(format!("{first}{idx}"));
+            return Some((first, idx, format!("{first}{idx}")));
         }
     }
-    // Arbitrary `p*` / `g*` name (e.g. `px`, `gk`, `p-alt`): assign next sequential number
+    None
+}
+
+/// Map PES 6 folder name (`pa`, `pb`, `pc`, `pd`, `ga`, `gb`, `p1`, `px`) -> KitLab slot (`p1`, `p2`, ..., `g1`...).
+pub fn pes6_slot_to_kitlab(folder_name: &str, seq_p: &mut u32, seq_g: &mut u32) -> Option<String> {
+    if let Some((first, num, slot)) = canonical_pes6_slot(folder_name) {
+        if first == 'g' {
+            *seq_g = (*seq_g).max(num + 1);
+        } else {
+            *seq_p = (*seq_p).max(num + 1);
+        }
+        return Some(slot);
+    }
+    let s = folder_name.trim().to_lowercase();
+    if s.is_empty() || s == "masks" || s.starts_with('_') || s.starts_with('.') {
+        return None;
+    }
+    let first = s.chars().next()?;
+    if first != 'p' && first != 'g' {
+        return None;
+    }
+    // Arbitrary `p*` / `g*` variant name (e.g. `pa-2`, `px`, `gk`): assign next sequential number
     let n = if first == 'g' {
         let v = *seq_g;
         *seq_g += 1;
@@ -194,26 +205,77 @@ pub fn read_pes6_team_folder(team_dir: &Path) -> Vec<Pes6SlotDisk> {
         (ga, a.0.to_lowercase()).cmp(&(gb, b.0.to_lowercase()))
     });
 
-    let mut seq_p = 1u32;
-    let mut seq_g = 1u32;
-    let mut out = Vec::new();
-    for (fname, dir) in folders {
-        let Some(kslot) = pes6_slot_to_kitlab(&fname, &mut seq_p, &mut seq_g) else { continue };
-        let cfg = child_file(&dir, "config.txt").map(|p| parse_pes6_config(&p)).unwrap_or_default();
+    // Two-pass slot assignment:
+    // Pass 1: canonical folders (`pa`->`p1`, `pb`->`p2`, `pc`->`p3`, `ga`->`g1`, `gb`->`g2`, ...)
+    //         kept if they have a kit image OR a non-empty config.txt (so untouched canonical slots are preserved on export).
+    // Pass 2: extra variant folders (`pa-2`, `pb-1`, ...) are only included if they actually have their own kit texture
+    //         (`all.png`/`all.bmp`/`shirt.png`/`shirt.bmp`), and receive unique sequential IDs after the canonical slots
+    //         so they never collide with or clone `pb`/`pc`.
+    let mut used = std::collections::HashSet::<String>::new();
+    let mut max_p = 0u32;
+    let mut max_g = 0u32;
+    let mut assigned: Vec<(String, u32, bool, String, PathBuf, Option<PathBuf>, BTreeMap<String, String>)> = Vec::with_capacity(folders.len());
+    let mut extras: Vec<(String, PathBuf, PathBuf, BTreeMap<String, String>)> = Vec::new();
 
+    for (fname, dir) in folders {
+        let cfg = child_file(&dir, "config.txt").map(|p| parse_pes6_config(&p)).unwrap_or_default();
         let kit_img = child_file(&dir, "all.png")
             .or_else(|| child_file(&dir, "all.bmp"))
             .or_else(|| child_file(&dir, "shirt.png"))
             .or_else(|| child_file(&dir, "shirt.bmp"));
 
-        if kit_img.is_none() && cfg.is_empty() {
-            continue;
+        if let Some((first, num, slot)) = canonical_pes6_slot(&fname) {
+            if kit_img.is_none() && cfg.is_empty() {
+                continue;
+            }
+            if used.insert(slot.clone()) {
+                if first == 'g' {
+                    max_g = max_g.max(num);
+                } else {
+                    max_p = max_p.max(num);
+                }
+                assigned.push((slot, num, first == 'g', fname, dir, kit_img, cfg));
+                continue;
+            }
         }
+        if let Some(img) = kit_img {
+            extras.push((fname, dir, img, cfg));
+        }
+    }
+
+    let mut next_p = max_p + 1;
+    let mut next_g = max_g + 1;
+    for (fname, dir, img, cfg) in extras {
+        let is_g = fname.to_lowercase().starts_with('g');
+        let (slot, num) = if is_g {
+            while used.contains(&format!("g{next_g}")) {
+                next_g += 1;
+            }
+            let n = next_g;
+            next_g += 1;
+            (format!("g{n}"), n)
+        } else {
+            while used.contains(&format!("p{next_p}")) {
+                next_p += 1;
+            }
+            let n = next_p;
+            next_p += 1;
+            (format!("p{n}"), n)
+        };
+        used.insert(slot.clone());
+        assigned.push((slot, num, is_g, fname, dir, Some(img), cfg));
+    }
+
+    assigned.sort_by_key(|&(_, num, is_g, _, _, _, _)| (is_g, num));
+
+    let mut out = Vec::with_capacity(assigned.len());
+    for (kslot, _, _, fname, dir, kit_img, cfg) in assigned {
 
         let back_num = cfg
             .get("numbers")
             .and_then(|v| child_file(&dir, v).or_else(|| Some(dir.join(v)).filter(|p| p.is_file())))
             .or_else(|| child_file(&dir, "num_back.png"))
+            .or_else(|| child_file(&dir, "number_back.png"))
             .or_else(|| child_file(&dir, "numbers.png"));
 
         let shorts_key = format!("shorts.num-pal.{}", fname.to_lowercase());
@@ -222,6 +284,7 @@ pub fn read_pes6_team_folder(team_dir: &Path) -> Vec<Pes6SlotDisk> {
             .or_else(|| cfg.get("shorts.num-pal"))
             .and_then(|v| child_file(&dir, v).or_else(|| Some(dir.join(v)).filter(|p| p.is_file())))
             .or_else(|| child_file(&dir, "num_shorts.png"))
+            .or_else(|| child_file(&dir, "number_shorts.png"))
             .or_else(|| back_num.clone());
 
         let name_font = child_file(&dir, "font.png").or_else(|| child_file(&dir, "font.bmp"));
