@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 import type { KitDesign, Asset, OverlayLayer, PatternSpec } from './model/design'
 import { weldNormalsAcross } from './three/KitViewer'
+import { loadGlb, collarModel } from './three/comet'
 import { applyTemplate, applyTpl, type Tpl } from './model/templates'
 import { composeKit, frontThumb } from './compositor/compose'
 import { drawTexture } from './compositor/patterns'
@@ -119,19 +120,47 @@ let r3: { renderer: THREE.WebGLRenderer; scene: THREE.Scene; cam: THREE.Perspect
 let chain: Promise<unknown> = Promise.resolve()
 const modelCache = new Map<string, Promise<THREE.BufferGeometry[]>>()
 
+async function cometFallback(name: string): Promise<THREE.BufferGeometry[]> {
+  let files: string[] = []
+  const collar = /collar_(\d+)/i.exec(name)
+  const pants = /pants_(\d+)/i.exec(name)
+  if (/shirt_out/i.test(name)) files = ['shirt_out.glb']
+  else if (/shirt_in/i.test(name)) files = ['shirt_in.glb']
+  else if (/sleeve_short/i.test(name)) files = ['1_short_sleeve.glb']
+  else if (/sleeve_long/i.test(name)) files = ['5_long_sleeve.glb']
+  else if (collar) {
+    const cm = await collarModel(Number(collar[1]))
+    if (cm) files = [cm.file]
+  } else if (pants) {
+    const sm = Math.max(1, Math.min(16, Number(pants[1]) || 1))
+    files = ['2_pants_out_sub.glb', `mesh_pants_${String(sm).padStart(3, '0')}.glb`]
+  } else if (/socks/i.test(name)) files = ['socks_long.glb']
+  const loaded = await Promise.all(files.map(loadGlb))
+  const out: THREE.BufferGeometry[] = []
+  for (const g of loaded) {
+    if (!g) continue
+    if (!g.boundingBox) g.computeBoundingBox()
+    out.push(g)
+  }
+  return out
+}
+
 function geoms(name: string): Promise<THREE.BufferGeometry[]> {
   let p = modelCache.get(name)
   if (!p) {
-    p = window.kc.readModel(name).then((ms) => ms.map((m) => {
-      const g = new THREE.BufferGeometry()
-      g.setAttribute('position', new THREE.BufferAttribute(m.positions, 3))
-      g.setAttribute('uv', new THREE.BufferAttribute(m.uvs, 2))
-      g.setIndex(new THREE.BufferAttribute(m.indices, 1))
-      if (m.normals) g.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3))
-      else g.computeVertexNormals()
-      g.computeBoundingBox()
-      return g
-    })).catch(() => [])
+    p = window.kc.readModel(name).then(async (ms) => {
+      if (!ms.length) return cometFallback(name)
+      return ms.map((m) => {
+        const g = new THREE.BufferGeometry()
+        g.setAttribute('position', new THREE.BufferAttribute(m.positions, 3))
+        g.setAttribute('uv', new THREE.BufferAttribute(m.uvs, 2))
+        g.setIndex(new THREE.BufferAttribute(m.indices, 1))
+        if (m.normals) g.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3))
+        else g.computeVertexNormals()
+        g.computeBoundingBox()
+        return g
+      })
+    }).catch(() => cometFallback(name))
     modelCache.set(name, p)
   }
   return p

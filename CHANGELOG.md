@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.2
+- Fixed blank kit thumbnails in the team grid (and UV wireframe overlay): `previews.ts` and `uvmesh.ts` now fall back to the bundled Comet `.glb` 3D kit models (`public/models/`) whenever PES 2021 `.fmdl` files are absent (which is always the case in PES 6).
+
 ## 0.2.1
 - Fixed startup freeze and high disk I/O spike (`50+ MB/s`) on large PES 6 GDB patches:
   - Disabled automatic `WorldMismatchModal` scan on startup (still available on demand in `Settings > Check team IDs`) and recognized PES 6 GDB numeric-prefix folder names (`000 Austria`, `064 Arsenal`, etc.).
