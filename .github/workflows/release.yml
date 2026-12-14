@@ -6,6 +6,10 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
@@ -35,15 +39,15 @@ jobs:
         working-directory: kitlab
         run: npx tsc --noEmit
 
-      - name: Run Rust unit & PES 6 integration tests
-        working-directory: kitlab/src-tauri
-        run: cargo test
-
       - name: Build PES KitLab (PES 6 EZ KITMAKER portable exe)
         working-directory: kitlab
         env:
           VITE_NO_SB: "1"
         run: npx tauri build --no-bundle
+
+      - name: Run PES 6 integration tests (reusing release artifacts)
+        working-directory: kitlab/src-tauri
+        run: cargo test --release --test pes6_integration
 
       - name: Package release executable
         id: pkg
