@@ -1,0 +1,361 @@
+//! PES 6 Option File (`KONAMI-WIN32PES6OPT`) reader, auto-discovery, `PES6.exe` league table,
+//! PESLab6 external teams, and 128-colour / 16-colour club emblem decoder.
+
+use super::constants::{OF_BLOCK, OF_BLOCK_SIZE, OF_BYTE_LENGTH, OF_KEY, OF_KEY_PC};
+use anyhow::{anyhow, Result};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const CIPHER_MAGIC: u32 = 0x7AB3_684C;
+const CLUBS_TOTAL: usize = 140;
+const CLUBS_START: usize = 751_472;
+const CLUB_REC_SIZE: usize = 88;
+const FIRST_CUSTOM_EMBLEM: u16 = 292;
+
+const EMB128_START: usize = 911_308;
+const EMB128_SIZE: usize = 5_184;
+const EMB16_SIZE: usize = 2_176;
+
+const LEAGUE_NAME_ADR: usize = 11_859;
+const LEAGUE_FIELD_LEN: usize = 84;
+const LEAGUE_MAX_LEN: usize = 61;
+
+const EXE_TABLE_A: usize = 0x95BEF0;
+const EXE_DEFAULT_LEAGUES: [&str; 8] = [
+    "Premier League",
+    "Ligue 1",
+    "Serie A",
+    "Eredivisie",
+    "Primera División",
+    "League A",
+    "League B",
+    "League C",
+];
+
+const DEFAULT_NATIONS: [&str; 64] = [
+    "Austria", "Belgium", "Bulgaria", "Croatia", "Czech Republic", "Denmark", "England", "Finland",
+    "France", "Germany", "Greece", "Hungary", "Ireland", "Italy", "Latvia", "Netherlands",
+    "Northern Ireland", "Norway", "Poland", "Portugal", "Romania", "Russia", "Scotland", "Serbia & Montenegro",
+    "Slovakia", "Slovenia", "Spain", "Sweden", "Switzerland", "Turkey", "Ukraine", "Wales",
+    "Angola", "Cameroon", "Cote d'Ivoire", "Ghana", "Nigeria", "South Africa", "Togo", "Tunisia",
+    "Costa Rica", "Mexico", "Trinidad & Tobago", "United States", "Argentina", "Brazil", "Chile", "Colombia",
+    "Ecuador", "Paraguay", "Peru", "Uruguay", "Iran", "Japan", "Saudi Arabia", "South Korea",
+    "Australia", "Classic England", "Classic France", "Classic Germany", "Classic Italy",
+    "Classic Netherlands", "Classic Argentina", "Classic Brazil",
+];
+
+pub struct DecryptedOptionFile {
+    pub path: PathBuf,
+    pub data: Vec<u8>,
+}
+
+fn cstr_utf8(bytes: &[u8]) -> String {
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    String::from_utf8_lossy(&bytes[..end]).trim().to_string()
+}
+
+impl DecryptedOptionFile {
+    pub fn open(path: &Path) -> Result<Self> {
+        let raw = fs::read(path)?;
+        if raw.len() < OF_BYTE_LENGTH {
+            return Err(anyhow!("Not a PES 6 PC Option File ({} bytes)", raw.len()));
+        }
+        let mut data = raw[..OF_BYTE_LENGTH].to_vec();
+        for (i, byte) in data.iter_mut().enumerate() {
+            *byte ^= OF_KEY_PC[i & 0xFF];
+        }
+        for block_idx in 1..OF_BLOCK.len() {
+            let start = OF_BLOCK[block_idx];
+            let end = start + OF_BLOCK_SIZE[block_idx];
+            let mut k = 0usize;
+            let mut a = start;
+            while a + 3 < end {
+                let c = u32::from_le_bytes([data[a], data[a + 1], data[a + 2], data[a + 3]]);
+                let p = c.wrapping_sub(OF_KEY[k]).wrapping_add(CIPHER_MAGIC) ^ CIPHER_MAGIC;
+                data[a..a + 4].copy_from_slice(&p.to_le_bytes());
+                k = (k + 1) % OF_KEY.len();
+                a += 4;
+            }
+        }
+        Ok(Self { path: path.to_path_buf(), data })
+    }
+
+    pub fn club_name(&self, club_idx: usize) -> String {
+        if club_idx >= CLUBS_TOTAL {
+            return String::new();
+        }
+        let a = CLUBS_START + club_idx * CLUB_REC_SIZE;
+        cstr_utf8(&self.data[a..a + 49])
+    }
+
+    pub fn club_abbr(&self, club_idx: usize) -> String {
+        if club_idx >= CLUBS_TOTAL {
+            return String::new();
+        }
+        let a = CLUBS_START + club_idx * CLUB_REC_SIZE + 49;
+        cstr_utf8(&self.data[a..a + 3])
+    }
+
+    pub fn club_emblem_id(&self, club_idx: usize) -> u16 {
+        if club_idx >= CLUBS_TOTAL {
+            return 0;
+        }
+        let a = CLUBS_START + club_idx * CLUB_REC_SIZE + 60;
+        u16::from_le_bytes([self.data[a], self.data[a + 1]])
+    }
+
+    pub fn league_name(&self, league_idx: usize) -> Option<String> {
+        if league_idx >= 29 {
+            return None;
+        }
+        let a = LEAGUE_NAME_ADR + league_idx * LEAGUE_FIELD_LEN;
+        if a + LEAGUE_MAX_LEN + 2 > self.data.len() {
+            return None;
+        }
+        let edited = self.data[a + LEAGUE_MAX_LEN + 1] != 0;
+        if !edited || self.data[a] == 0 {
+            return None;
+        }
+        let s = cstr_utf8(&self.data[a..a + LEAGUE_MAX_LEN]);
+        (!s.is_empty()).then_some(s)
+    }
+
+    /// Decode a club's custom 64x64 RGBA emblem from the Option File (128-colour or 16-colour slot).
+    pub fn club_emblem_rgba(&self, club_idx: usize) -> Option<(u32, u32, Vec<u8>)> {
+        let emb = self.club_emblem_id(club_idx);
+        if emb < FIRST_CUSTOM_EMBLEM || emb >= FIRST_CUSTOM_EMBLEM + 150 {
+            return None;
+        }
+        let idx = (emb - FIRST_CUSTOM_EMBLEM) as usize;
+        if idx < 50 {
+            let base = EMB128_START + idx * EMB128_SIZE;
+            if base + 1088 + 4096 > self.data.len() || self.data[base] == 0 {
+                return None;
+            }
+            let mut pal = [[0u8; 4]; 128];
+            for c in 0..128 {
+                let pa = base + 64 + c * 4;
+                let alpha_raw = self.data[pa + 3];
+                // PES 6 stores PS2-range alpha 0..=128 (or 0..=255 in some tools)
+                let alpha = if alpha_raw <= 128 { (alpha_raw as u16 * 255 / 128) as u8 } else { alpha_raw };
+                pal[c] = [self.data[pa], self.data[pa + 1], self.data[pa + 2], alpha];
+            }
+            let pix_off = base + 1088;
+            let mut rgba = Vec::with_capacity(64 * 64 * 4);
+            for i in 0..4096 {
+                let p = (self.data[pix_off + i] as usize) & 0x7F;
+                rgba.extend_from_slice(&pal[p]);
+            }
+            Some((64, 64, rgba))
+        } else {
+            let slot = idx - 50;
+            let base = (EMB128_START + 49 * EMB128_SIZE) - (slot / 2) * EMB128_SIZE + (slot % 2) * EMB16_SIZE;
+            if base + 128 + 2048 > self.data.len() || self.data[base] == 0 {
+                return None;
+            }
+            let mut pal = [[0u8; 4]; 16];
+            for c in 0..16 {
+                let pa = base + 64 + c * 4;
+                let alpha_raw = self.data[pa + 3];
+                let alpha = if alpha_raw <= 128 { (alpha_raw as u16 * 255 / 128) as u8 } else { alpha_raw };
+                pal[c] = [self.data[pa], self.data[pa + 1], self.data[pa + 2], alpha];
+            }
+            let pix_off = base + 128;
+            let mut rgba = Vec::with_capacity(64 * 64 * 4);
+            for i in 0..2048 {
+                let b = self.data[pix_off + i];
+                let hi = ((b >> 4) & 0x0F) as usize;
+                let lo = (b & 0x0F) as usize;
+                rgba.extend_from_slice(&pal[hi]);
+                rgba.extend_from_slice(&pal[lo]);
+            }
+            Some((64, 64, rgba))
+        }
+    }
+}
+
+/// Discover `KONAMI-WIN32PES6OPT` matching the PES 6 patch folder.
+pub fn discover_option_file(game_root: &Path, explicit: Option<&str>) -> Option<PathBuf> {
+    if let Some(p) = explicit.filter(|s| !s.trim().is_empty()).map(PathBuf::from) {
+        if p.is_file() && p.metadata().map(|m| m.len() >= OF_BYTE_LENGTH as u64).unwrap_or(false) {
+            return Some(p);
+        }
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let mut push_if_valid = |p: PathBuf| {
+        if p.is_file()
+            && p.metadata().map(|m| m.len() >= OF_BYTE_LENGTH as u64).unwrap_or(false)
+            && !candidates.contains(&p)
+        {
+            candidates.push(p);
+        }
+    };
+
+    for rel in [
+        "save/folder1/KONAMI-WIN32PES6OPT",
+        "save/KONAMI-WIN32PES6OPT",
+        "KONAMI-WIN32PES6OPT",
+    ] {
+        push_if_valid(game_root.join(rel));
+    }
+
+    if let Some(user_profile) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        let docs = PathBuf::from(user_profile).join("Documents");
+        fn walk_ofs(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
+            if depth > 5 {
+                return;
+            }
+            let Ok(rd) = fs::read_dir(dir) else { return };
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk_ofs(&p, depth + 1, out);
+                } else if p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().eq_ignore_ascii_case("KONAMI-WIN32PES6OPT"))
+                    .unwrap_or(false)
+                {
+                    out.push(p);
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk_ofs(&docs.join("KONAMI"), 0, &mut found);
+        for f in found {
+            push_if_valid(f);
+        }
+    }
+
+    if candidates.is_empty() {
+        return None;
+    }
+
+    let game_name = game_root
+        .file_name()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let tokens: Vec<String> = game_name
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| t.len() >= 3 && *t != "pes" && *t != "patch")
+        .map(String::from)
+        .collect();
+
+    candidates.sort_by_key(|p| {
+        let s = p.to_string_lossy().to_lowercase();
+        let hits = tokens.iter().filter(|t| s.contains(t.as_str())).count();
+        let mtime = p
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        (hits, mtime)
+    });
+    candidates.pop()
+}
+
+/// Read the 8 club league ranges `(first_team_id, last_team_id)` from `PES6.exe` Table A (`0x95BEF0` pairs 8..15).
+pub fn read_exe_club_leagues(exe_path: Option<&Path>) -> Vec<(i32, i32)> {
+    let default_ranges = vec![
+        (64, 83),
+        (84, 103),
+        (104, 123),
+        (124, 141),
+        (142, 161),
+        (162, 180),
+        (181, 198),
+        (199, 203),
+    ];
+    let Some(exe) = exe_path else { return default_ranges };
+    let Ok(bytes) = fs::read(exe) else { return default_ranges };
+    let off = EXE_TABLE_A + 16 * 4;
+    if off + 16 * 4 > bytes.len() {
+        return default_ranges;
+    }
+    let mut out = Vec::with_capacity(8);
+    let mut valid = true;
+    for g in 0..8 {
+        let a = off + g * 8;
+        let first = i32::from_le_bytes(bytes[a..a + 4].try_into().unwrap());
+        let last = i32::from_le_bytes(bytes[a + 4..a + 8].try_into().unwrap());
+        if first != -1 && (first < 64 || last > 203 || first > last) {
+            valid = false;
+            break;
+        }
+        out.push((first, last));
+    }
+    if valid { out } else { default_ranges }
+}
+
+pub fn default_nation_name(idx: usize) -> &'static str {
+    DEFAULT_NATIONS.get(idx).copied().unwrap_or("National Team")
+}
+
+pub fn default_league_name(idx: usize) -> &'static str {
+    EXE_DEFAULT_LEAGUES.get(idx).copied().unwrap_or("Clubs")
+}
+
+/// Clean a GDB folder name like `"131 FK Bodo Glimt 25-26"` into `"FK Bodo Glimt"`.
+pub fn clean_folder_team_name(rel: &str) -> Option<String> {
+    let base = rel.replace('/', "\\");
+    let leaf = base.rsplit('\\').next().unwrap_or(&base).trim();
+    let trimmed = leaf.trim_start_matches(|c: char| c.is_ascii_digit() || c == ' ' || c == '.' || c == '_' || c == '-');
+    if trimmed.len() >= 2 {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+/// Optional PESLab6 external teams (`296..=3193`) if `.peslab6/PESLab6_Data/external_teams.ini` exists.
+pub fn read_peslab6_teams(game_root: &Path) -> Vec<(u32, String, String, String)> {
+    let data_dir = game_root.join(".peslab6").join("PESLab6_Data");
+    let et = data_dir.join("external_teams.ini");
+    if !et.is_file() {
+        return vec![];
+    }
+    let parse_kv = |p: &Path| -> HashMap<String, String> {
+        let mut m = HashMap::new();
+        if let Ok(txt) = fs::read_to_string(p) {
+            for line in txt.lines() {
+                let s = line.trim();
+                if s.is_empty() || s.starts_with('#') || s.starts_with(';') || s.starts_with('[') {
+                    continue;
+                }
+                if let Some((k, v)) = s.split_once('=') {
+                    m.insert(k.trim().to_string(), v.trim().to_string());
+                }
+            }
+        }
+        m
+    };
+    let ep_kv = parse_kv(&data_dir.join("editor_project.ini"));
+    let mut league_names: HashMap<i32, String> = HashMap::new();
+    let l_count: usize = ep_kv.get("league.count").and_then(|s| s.parse().ok()).unwrap_or(0);
+    for i in 0..l_count {
+        if let (Some(uid), Some(name)) = (
+            ep_kv.get(&format!("league.{i}.uid")).and_then(|s| s.parse::<i32>().ok()),
+            ep_kv.get(&format!("league.{i}.name")),
+        ) {
+            league_names.insert(uid, name.clone());
+        }
+    }
+
+    let kv = parse_kv(&et);
+    let count: usize = kv.get("team.count").and_then(|s| s.parse().ok()).unwrap_or(0);
+    let mut out = Vec::new();
+    for i in 0..count {
+        let Some(id) = kv.get(&format!("team.{i}.id")).and_then(|s| s.parse::<u32>().ok()) else { continue };
+        if !(296..=3193).contains(&id) {
+            continue;
+        }
+        let name = kv.get(&format!("team.{i}.name")).cloned().unwrap_or_else(|| format!("Team {id}"));
+        let abbr = kv.get(&format!("team.{i}.shortName")).cloned().unwrap_or_else(|| "EXT".into());
+        let luid: i32 = kv.get(&format!("team.{i}.leagueUid")).and_then(|s| s.parse().ok()).unwrap_or(8);
+        let lname = league_names.get(&luid).cloned().unwrap_or_else(|| format!("PESLab6 League {luid}"));
+        out.push((id, name, abbr, lname));
+    }
+    out
+}

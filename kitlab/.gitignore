@@ -1,0 +1,6 @@
+node_modules/
+dist/
+dist-portable/
+src-tauri/target/
+src-tauri/target-test/
+src-tauri/gen/

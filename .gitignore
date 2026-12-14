@@ -1,8 +1,10 @@
-__pycache__/
-*.py[cod]
-build/
+node_modules/
+kitlab/node_modules/
+kitlab/dist/
+kitlab/src-tauri/target/
+kitlab/src-tauri/target-test/
+KitCreatorData/
 dist/
-*.spec
-.venv/
-.pytest_cache/
-*.bak-*
+build/
+__pycache__/
+*.bak*

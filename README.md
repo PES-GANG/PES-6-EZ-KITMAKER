@@ -1,34 +1,31 @@
-# PES 6 EZ KITMAKER
+# PES 6 EZ KITMAKER (PES KitLab Edition)
 
-Full Auto + Manual 3D Kit Studio for **Pro Evolution Soccer 6 (Kitserver 6 GDB)**, ported from [FL-PES2021-EZ-KITMAKER](https://github.com/javierchileno33/FL-PES2021-EZ-KITMAKER) and combining the proven PES 6 3D Kit Studio from PES 6 OTPE.
+Full **PES KitLab** 3D layer-based kit creator ([bacoinz/PES-KitLab](https://github.com/bacoinz/PES-KitLab)) ported natively to **Pro Evolution Soccer 6 (PC + Kitserver 6 GDB)**, matching the exact UI and workflow of [PES-KitLab-EZ-EDITION](https://github.com/javierchileno33/PES-KitLab-EZ-EDITION).
 
 ## Features
 
-- **Full Auto mode**:
-  - Auto-detects PES 6 installations (`PES6.exe` + `Kitserver/kitserver/GDB`) and `KONAMI-WIN32PES6OPT`.
-  - Generates complete kits (`pa`, `pb`, `pc`, `pd`, `ga`, `gb`) from club crest colours with 15 patterns.
-  - **From photos** & **Photo Workshop**: build kits directly from front/back shirt photos with landmarks and boundary unwrapping.
-  - Converts textures to **PES 6 `all.png` (1024×1024 32-bit RGBA)** with proper neck alpha cutout so Kitserver 6 (`kserv`) renders mini-kits cleanly.
-  - Generates **4-bit indexed PNG** `font.png`, `num_back.png`, and `num_shorts.png` with PES 6's 16-level alpha ramp and automatic contrast checks, plus `windows-1252` `config.txt`.
-  - **Transactional install with Undo**: backs up `GDB/uni/map.txt` (commenting old lines, never deleting) and team folders into `%APPDATA%\PES6EZKitmaker\history\`.
-- **Manual Studio mode**:
-  - Interactive 3D OpenGL PES 6 kit viewer with stickers and UV painting.
-  - Bidirectional Photoshop template (`2048×1536`) and **Blender Kit Studio** live-reload addon.
-  - Multi-slot manager (`pa`, `pb`, `ga`, `gb`, `+`).
+- **Exact PES KitLab UI (Tauri 2 + React 18 + Three.js + Rust)**:
+  - Live 3D mannequin + 2D texture editor with layers, groups, masks, 16 blend modes, fabric/seams, 133 collars, designs, gradients, sponsors, logos, captain armband, and 300-step undo/redo.
+  - **`General → Automatic…`**: create kits automatically from the club's crest colours or from front/back shirt photos.
+  - **`Edit game kit`**: loads existing kits installed in your PES 6 patch (`GDB\uni`) directly onto the 3D mannequin.
+  - **`.psd` (Photoshop) & `.xcf` (GIMP) export/import**, **TTF/OTF/WOFF font import without installing**, **Batch Generator**, **Analyzer**, **Library**, and **Versions / Snapshots / Restore original**.
+- **Native PES 6 Integration**:
+  - Auto-detects `PES6.exe`, `Kitserver\GDB\uni`, and decrypts `KONAMI-WIN32PES6OPT` (140 clubs in their 8 real patch leagues from `PES6.exe`, 64 national teams, optional PESLab6 external clubs `296..3193`, and real club crests).
+  - Exports **32-bit RGBA `all.png` (`1024×1024` HD)** with standard neck cutout alpha so `kserv.dll` renders strip-selection mini-kits cleanly.
+  - Generates **4-bit indexed PNG** `font.png` (`256×64` fixed proportional X-ranges), `num_back.png` (`256×128`), and `num_shorts.png` (`256×128`) with automatic contrast checks + `windows-1252` `config.txt` in `pa`, `pb`, `pc`, `pd`, `ga`, `gb`.
+  - Updates `GDB\uni\map.txt` safely (preserving encoding, creating backup, and switching previous rows off reversibly with `#KC-off `).
 
-## Running from source
+## Credits & Licence
 
-```bash
-pip install -r requirements.txt
-python app.py
-```
+Based on **PES KitLab** by **bacoinz** ([upstream repository](https://github.com/bacoinz/PES-KitLab)), used under the [PolyForm Noncommercial License 1.0.0](kitlab/LICENSE.md) (**non-commercial use only**).
+Required Notice: Copyright 2026 bacoinz (https://github.com/bacoinz/PES-KitLab). See [kitlab/FORK-NOTICE.md](kitlab/FORK-NOTICE.md) and [THIRD_PARTY.md](THIRD_PARTY.md).
 
-## Self-tests
+## Development
 
 ```bash
-python tests/selftest.py
+cd kitlab
+npm ci
+npx tsc --noEmit
+cargo test --manifest-path src-tauri/Cargo.toml
+npx tauri build --no-bundle
 ```
-
-## License
-
-GPL-3.0

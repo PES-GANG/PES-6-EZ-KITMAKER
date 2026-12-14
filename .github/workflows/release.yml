@@ -15,45 +15,51 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: "3.12"
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: kitlab/package-lock.json
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt pyinstaller
+      - uses: dtolnay/rust-toolchain@stable
 
-      - name: Run self-tests
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: kitlab/src-tauri
+
+      - name: Install frontend dependencies
+        working-directory: kitlab
+        run: npm ci
+
+      - name: TypeScript typecheck
+        working-directory: kitlab
+        run: npx tsc --noEmit
+
+      - name: Run Rust unit & PES 6 integration tests
+        working-directory: kitlab/src-tauri
+        run: cargo test
+
+      - name: Build PES KitLab (PES 6 EZ KITMAKER portable exe)
+        working-directory: kitlab
         env:
-          QT_QPA_PLATFORM: offscreen
-        run: python tests/selftest.py
+          VITE_NO_SB: "1"
+        run: npx tauri build --no-bundle
 
-      - name: Read version
-        id: ver
+      - name: Package release executable
+        id: pkg
         shell: pwsh
         run: |
           $v = (Get-Content VERSION -Raw).Trim()
           echo "version=$v" >> $env:GITHUB_OUTPUT
-
-      - name: Build single-file executable
-        shell: pwsh
-        run: |
-          $v = "${{ steps.ver.outputs.version }}"
-          pyinstaller --noconfirm --clean --onefile --windowed `
-            --icon pes6kitmaker/icon.ico `
-            --add-data "VERSION;." `
-            --add-data "pes6kitmaker/icon.png;pes6kitmaker" `
-            --add-data "pes6kitmaker/icon.ico;pes6kitmaker" `
-            --add-data "pes6kitmaker/pes6/blender_kit_studio_addon.py;pes6kitmaker/pes6" `
-            --name "PES6.EZ.KITMAKER.$v" `
-            app.py
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "kitlab\src-tauri\target\release\pes-kit-creator.exe" "dist\PES6.EZ.KITMAKER.$v.exe" -Force
 
       - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.ver.outputs.version }}
-          name: PES 6 EZ KITMAKER v${{ steps.ver.outputs.version }}
+          tag_name: v${{ steps.pkg.outputs.version }}
+          name: PES 6 EZ KITMAKER v${{ steps.pkg.outputs.version }}
           generate_release_notes: true
           files: |
-            dist/PES6.EZ.KITMAKER.${{ steps.ver.outputs.version }}.exe
+            dist/PES6.EZ.KITMAKER.${{ steps.pkg.outputs.version }}.exe
