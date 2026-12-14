@@ -324,16 +324,25 @@ export function shirtModelPreview(id: number, color: string): Promise<string> {
 
 const shirt3d = (tex: OffscreenCanvas, collarNo: number): Promise<string> => {
   const collar = `nocloth/#Win/collar_${String(collarNo).padStart(3, '0')}.fmdl`
-  return render3d([{ name: 'nocloth/#Win/shirt_out.fmdl', tex, weld: true }, { name: 'nocloth/#Win/sleeve_short_001.fmdl', tex }, { name: collar, tex, weld: true }], [0, 1], { dir: [0, 0.03, 1], pad: 0.56, size: 512, light: 1.6 })
+  return render3d(
+    [
+      { name: 'nocloth/#Win/shirt_out.fmdl', tex, weld: true },
+      { name: 'nocloth/#Win/sleeve_short_001.fmdl', tex },
+      { name: collar, tex, weld: true },
+      { name: 'cloth/#Win/pants_001.fmdl', tex }
+    ],
+    [0, 1, 3],
+    { dir: [0, 0.04, 1], pad: 0.55, size: 512, light: 1.6 }
+  )
 }
 
-/** 3D shirt from a ready texture (a kit read from the game or the kit server), for the team cards. */
+/** 3D shirt + shorts from a ready texture (a kit read from the game or the kit server), for the team cards. */
 export function texturePreview3d(tex: OffscreenCanvas, collarNo: number, key: string): Promise<string> {
   return memo('tex3d:' + key, () => shirt3d(tex, collarNo))
 }
 
 /** Bump when the thumbnail render changes (angle, light, size): the cached ones are drawn again. */
-export const THUMB_V = 3
+export const THUMB_V = 4
 
 /** The cached thumbnail on disk (KitCreatorData\thumbs) as an object URL, or null if there is none for this stamp. */
 export async function diskThumbCached(name: string, stamp: string): Promise<string | null> {

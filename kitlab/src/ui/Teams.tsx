@@ -165,36 +165,65 @@ export function Teams(): JSX.Element {
   const { league, country, q } = f
   const kitsF = f.kits ?? 'all'
   const open_ = f.open
-  const showRecent = (f.recent ?? true) && tpl === null // home page: Kits Recentes (fixed at the top of the sidebar)
+  const showRecent = (f.recent ?? (drafts.length > 0)) && tpl === null && !q.trim()
   const setLeague = (league: string): void => setF({ league, recent: false })
   const setCountry = (country: string): void => setF({ country, recent: false })
   const setOpen = (open: Record<string, boolean>): void => setF({ open })
-  const setQ = (q: string): void => setF({ q })
+  const setQ = (q: string): void => setF(q.trim() ? { q, recent: false, tpl: null } : { q })
   const [gridW, setGridW] = useState(() => { try { return Number(localStorage.getItem('kc.teamGrid')) || 330 } catch { return 330 } })
   const [snapTeam, setSnapTeam] = useState<TeamInfo | null>(null)
-  /** countries (A→Z, "Internacional" and "Outras equipas" last; the referee sets have their own section) → leagues ordered by division (1ª first), the continents of the last two in a fixed order */
+  /** Leagues/countries ordered by PES 6 menu tier (1..8 native club leagues first, then PESLab6, then Internacional) */
   const countries = useMemo(() => {
     const m = new Map<string, Map<string, { n: number; tier: number }>>()
     for (const t of teams.filter(isPlayable)) {
       const c = m.get(t.country) ?? new Map<string, { n: number; tier: number }>()
-      const l = c.get(t.league) ?? { n: 0, tier: t.tier ?? 99 }
-      l.n++
-      c.set(t.league, l)
+      const cur = c.get(t.league)
+      const tier = Math.min(cur?.tier ?? 99, t.tier ?? 99)
+      c.set(t.league, { n: (cur?.n ?? 0) + 1, tier })
       m.set(t.country, c)
     }
     const last = (c: string): number => (c === 'Internacional' ? 1 : c === 'Outras equipas' ? 2 : 0)
     return [...m]
-      .sort((a, b) => last(a[0]) - last(b[0]) || a[0].localeCompare(b[0], 'pt'))
-      .map(([c, ls]) => ({
-        country: c,
-        total: [...ls.values()].reduce((s, x) => s + x.n, 0),
-        leagues: [...ls].sort((a, b) => a[1].tier - b[1].tier || contRank(a[0]) - contRank(b[0]) || a[0].localeCompare(b[0], 'pt')).map(([l, x]) => ({ league: l, n: x.n, tier: x.tier }))
-      }))
+      .map(([c, ls]) => {
+        const leagues = [...ls].sort((a, b) => a[1].tier - b[1].tier || contRank(a[0]) - contRank(b[0]) || a[0].localeCompare(b[0], 'pt')).map(([l, x]) => ({ league: l, n: x.n, tier: x.tier }))
+        const minTier = leagues.reduce((mn, x) => Math.min(mn, x.tier), 99)
+        return { country: c, total: leagues.reduce((s, x) => s + x.n, 0), minTier, leagues }
+      })
+      .sort((a, b) => last(a.country) - last(b.country) || a.minTier - b.minTier || a.country.localeCompare(b.country, 'pt'))
   }, [teams])
-  const filtered = useMemo(() => teams.filter((t) =>
-    (t.country === REFEREES) === (country === REFEREES) && (!country || t.country === country) && (!league || t.league === league) && (kitsF === 'all' || (kitsF === 'made' ? draftOf.has(t.id) : kitsF === 'with' ? t.slots.length > 0 : t.slots.length === 0)) &&
-    (!q || t.name.toLowerCase().includes(q.toLowerCase()) || String(t.id) === q)
-  ).sort((a, b) => (a.tier ?? 99) - (b.tier ?? 99) || PT.compare(a.league, b.league) || PT.compare(a.name, b.name)), [teams, country, league, q, kitsF, drafts])
+  const fold = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const filtered = useMemo(() => {
+    const nq = fold(q.trim()).replace(/^#/, '')
+    return teams
+      .filter((t) => {
+        if ((t.country === REFEREES) !== (country === REFEREES && !nq)) return false
+        // When typing a search query, search globally across ALL leagues/countries (like PES Editor AIo)
+        if (!nq) {
+          if (country && t.country !== country) return false
+          if (league && t.league !== league) return false
+        }
+        if (kitsF !== 'all' && !(kitsF === 'made' ? draftOf.has(t.id) : kitsF === 'with' ? t.slots.length > 0 : t.slots.length === 0)) return false
+        if (!nq) return true
+        const fn = fold(t.name), fa = fold(t.abbr), fl = fold(t.league), fk = fold(t.kitFolder ?? '')
+        return String(t.id) === nq || fn.includes(nq) || fa === nq || fl.includes(nq) || fk.includes(nq)
+      })
+      .sort((a, b) => {
+        if (nq) {
+          const rankHit = (t: TeamInfo): number => {
+            if (String(t.id) === nq || fold(t.abbr) === nq) return 0
+            const fn = fold(t.name)
+            if (fn === nq) return 1
+            if (fn.startsWith(nq)) return 2
+            if (fn.split(/\s+/).some((w) => w.startsWith(nq))) return 3
+            if (fn.includes(nq)) return 4
+            return 5
+          }
+          const d = rankHit(a) - rankHit(b)
+          if (d !== 0) return d
+        }
+        return (a.tier ?? 99) - (b.tier ?? 99) || a.id - b.id || PT.compare(a.name, b.name)
+      })
+  }, [teams, country, league, q, kitsF, drafts])
   const list = useMemo(() => filtered.slice(0, 400), [filtered])
   const refCount = teams.filter((t) => !isPlayable(t)).length
   const sel = new Set(bulkSelection)
@@ -318,7 +347,7 @@ export function Teams(): JSX.Element {
               </button>
               {!single && isOpen && c.leagues.map((l) => (
                 <button key={l.league} className={'league sub' + (tpl === null && league === l.league ? ' active' : '')} onClick={() => { setCountry(c.country); setLeague(l.league) }}>
-                  {l.tier < 99 && <span className="tier">{l.tier}ª</span>}<span className="grow">{l.league}</span><span>{l.n}</span>
+                  {c.country !== 'Internacional' && l.tier < 10 && <span className="tier">{l.tier}ª</span>}<span className="grow">{l.league}</span><span>{l.n}</span>
                 </button>
               ))}
             </div>
@@ -334,7 +363,12 @@ export function Teams(): JSX.Element {
           <button className="btn small" title="Abre um ficheiro .kitlab e põe os kits numa versão nova de uma equipa (também podes arrastar o ficheiro para a janela)" onClick={() => pickKitlab()}><Icon name="download" size={12} /> Importar .kitlab</button>
         </div>
       </aside>
-      {tpl !== null ? <section className="team-list"><TemplatesView row={tpl} /></section> : showRecent ? <section className="team-list"><Recent /></section> : <section className="team-list">
+      {tpl !== null ? <section className="team-list"><TemplatesView row={tpl} /></section> : showRecent ? <section className="team-list">
+        <div className="toolbar">
+          <input className="search" placeholder="Pesquisar equipa, abreviatura ou ID…" value={q} onChange={(e) => setQ(e.target.value)} />
+        </div>
+        <Recent />
+      </section> : <section className="team-list">
         <div className="toolbar">
           <input className="search" placeholder="Pesquisar equipa ou ID…" value={q} onChange={(e) => setQ(e.target.value)} />
           <select value={kitsF} onChange={(e) => setF({ kits: e.target.value as typeof kitsF })}><option value="all">Todas as equipas</option><option value="with">Com Kits</option><option value="made">Kits Criados</option><option value="without">Sem kits</option></select>

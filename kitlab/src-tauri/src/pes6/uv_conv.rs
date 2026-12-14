@@ -1,28 +1,69 @@
-//! Bidirectional UV texture conversion between PES KitLab's 2048x2048 layout (PES 2021 UV)
+//! Bidirectional UV texture conversion between PES KitLab's 2048x2048 layout (Comet / PES 2021 UV)
 //! and PES 6 Kitserver's `all.png` (512x256 normalized template, output as 32-bit RGBA 1024x1024).
+//!
+//! Coordinates verified against:
+//! - KitLab Comet 3D mesh UVs (`kitlab/src/compositor/uv.ts`)
+//! - Real PES 6 HD `all.png` kits (`Conocimiento-PES6` doc 14 + Chile, Arsenal, Boca, Barcelona)
+//! - Kitserver 6 `kserv_std.cpp` & `GDB/uni/masks/pes6_nobadge.png`
 //!
 //! Includes the standard PES 6 front neck alpha cutout so Kitserver 6 (`kserv.dll`) always
 //! renders strip-selection mini-kits cleanly instead of solid black.
 
-const FRONT_CENTRE: f32 = 157.5;
-const BODY_V: (f32, f32) = (0.0, 90.0);
-const SHORTS_V: (f32, f32) = (90.0, 160.0);
-const LEG_WIDTH: f32 = 228.0;
-const LEG_OUTER: f32 = 42.0;
-const SLEEVE_V: (f32, f32) = (160.0, 252.0);
-const SLEEVE_WIDTH: f32 = 195.0;
-const SOCK_U: (f32, f32) = (512.0, 389.0);
-const SOCK_V: [(f32, f32); 2] = [(160.0, 208.0), (208.0, 256.0)];
+// ---- PES 6 (512 x 256 normalized UV space; 1024x1024 pixels = u*2, v*4) ----
+// Front torso: centred on u = 157.5, side seams at u = 35.0 (right side) and u = 280.0 (left side)
+const P6_FRONT_U: (f32, f32) = (35.0, 280.0);
+// Back torso: right side at u = 481.5 -> back centre at u = 398.0 -> left side at u = 314.5
+// (never touches u = 482..512 collar strip or u = 0..35 shoulder tab!)
+const P6_BACK_U: (f32, f32) = (481.5, 314.5);
+const P6_BODY_V: (f32, f32) = (2.0, 90.0);
 
-const FRONT_X: (f32, f32) = (610.0, 1440.0);
-const FRONT_Y: (f32, f32) = (930.0, 1860.0);
-const BACK_X: (f32, f32) = (1382.0, 666.0);
-const BACK_Y: (f32, f32) = (930.0, 13.0);
-const SLEEVE_L: ((f32, f32), (f32, f32)) = ((0.0, 666.0), (154.0, 589.0));
-const SLEEVE_R: ((f32, f32), (f32, f32)) = ((2048.0, 1382.0), (154.0, 589.0));
-const LEG_L: ((f32, f32), (f32, f32), f32) = ((600.0, 0.0), (1165.0, 1920.0), 1565.0);
-const LEG_R: ((f32, f32), (f32, f32), f32) = ((1448.0, 2048.0), (1165.0, 1920.0), 1565.0);
-const SOCK_L: ((f32, f32), (f32, f32)) = ((1160.0, 590.0), (0.0, 461.0));
+// Collar vertical strip (u 483..511, v 0..90) and captain armband strip (u 483..511, v 90..112)
+const P6_COLLAR_U: (f32, f32) = (483.0, 511.0);
+const P6_COLLAR_V: (f32, f32) = (0.0, 90.0);
+const P6_ARMBAND_V: (f32, f32) = (90.0, 112.0);
+
+// Shorts: two legs (0..228 right, 228..456 left), v 90..160 (waist -> hem), outer stripe at +44.5
+const P6_SHORTS_V: (f32, f32) = (90.0, 160.0);
+const P6_LEG_W: f32 = 228.0;
+const P6_LEG_OUTER: f32 = 44.5;
+
+// Sleeves: two sleeves (0..195 right arm, 195..390 left arm).
+// Short sleeve spans v 216 (shoulder) -> v 162 (short-sleeve cuff).
+// Long-sleeve forearm extension spans v 218 (elbow) -> v 255.5 (wrist cuff).
+const P6_SLEEVE_W: f32 = 195.0;
+const P6_SHORT_SLEEVE_V: (f32, f32) = (216.0, 162.0); // (shoulder, short cuff)
+const P6_FOREARM_V: (f32, f32) = (218.0, 255.5);      // (elbow, wrist cuff)
+
+// Socks: u 512 (top) -> 389 (foot), two copies at v 160..208 and v 208..256
+const P6_SOCK_U: (f32, f32) = (512.0, 389.0);
+const P6_SOCK_V: [(f32, f32); 2] = [(160.0, 208.0), (208.0, 256.0)];
+
+// ---- KitLab / Comet 2048 x 2048 UV space (`kitlab/src/compositor/uv.ts`) ----
+// Player's right side is x = 704 and player's left side is x = 1344 on BOTH front and back!
+const K21_TORSO_X: (f32, f32) = (704.0, 1344.0);
+const K21_FRONT_Y: (f32, f32) = (960.0, 1870.0); // shoulder seam -> hem
+const K21_BACK_Y: (f32, f32) = (944.0, 38.0);    // shoulder seam -> hem (stored upside down)
+
+// Short sleeves: shoulder -> cuff along x, around arm along y 684..1218
+const K21_SHORT_SL_L: ((f32, f32), (f32, f32)) = ((762.0, 490.0), (684.0, 1218.0));   // (shoulder_x, cuff_x), (y0, y1)
+const K21_SHORT_SL_R: ((f32, f32), (f32, f32)) = ((1286.0, 1558.0), (684.0, 1218.0));
+
+// Long sleeves: shoulder -> elbow -> wrist along x, around arm along y 134..650
+const K21_LONG_SL_L: ((f32, f32, f32), (f32, f32)) = ((700.0, 370.0, 8.0), (134.0, 650.0));
+const K21_LONG_SL_R: ((f32, f32, f32), (f32, f32)) = ((1348.0, 1678.0, 2040.0), (134.0, 650.0));
+
+// Shorts: waist -> hem along x, around leg along y 1167..1946 (outer side y=1590, front y=1745)
+const K21_LEG_L: ((f32, f32), (f32, f32), f32) = ((640.0, 33.0), (1167.0, 1946.0), 1590.0);
+const K21_LEG_R: ((f32, f32), (f32, f32), f32) = ((1408.0, 2015.0), (1167.0, 1946.0), 1590.0);
+
+// Socks: top y=640 -> foot y=1150, around leg along x (10..370 and 1678..2038)
+const K21_SOCK_Y: (f32, f32) = (640.0, 1150.0);
+const K21_SOCK_L_X: (f32, f32) = (10.0, 370.0);
+const K21_SOCK_R_X: (f32, f32) = (1678.0, 2038.0);
+
+// Collar (x 664..1384, y 1866..2034) and Captain Armband (x 0..512, y 0..128)
+const K21_COLLAR: ((f32, f32), (f32, f32)) = ((664.0, 1384.0), (1866.0, 2034.0));
+const K21_ARMBAND: ((f32, f32), (f32, f32)) = ((0.0, 512.0), (0.0, 128.0));
 
 #[inline]
 fn lerp(t: f32, a: f32, b: f32) -> f32 {
@@ -103,42 +144,28 @@ pub fn kit21_to_pes6_rgba(src_rgba: &[u8], src_w: u32, src_h: u32, out_size: u32
     let sy = out_h as f32 / 256.0;
 
     let shirt_base = median_box_rgb(
-        src_rgba,
-        src_w,
-        src_h,
-        (700.0 * kx) as u32,
-        (1250.0 * ky) as u32,
-        (1350.0 * kx) as u32,
-        (1850.0 * ky) as u32,
+        src_rgba, src_w, src_h,
+        (720.0 * kx) as u32, (1250.0 * ky) as u32,
+        (1320.0 * kx) as u32, (1840.0 * ky) as u32,
     );
     let shorts_base = median_box_rgb(
-        src_rgba,
-        src_w,
-        src_h,
-        (60.0 * kx) as u32,
-        (1200.0 * ky) as u32,
-        (540.0 * kx) as u32,
-        (1880.0 * ky) as u32,
+        src_rgba, src_w, src_h,
+        (60.0 * kx) as u32, (1240.0 * ky) as u32,
+        (580.0 * kx) as u32, (1880.0 * ky) as u32,
     );
     let collar_base = median_box_rgb(
-        src_rgba,
-        src_w,
-        src_h,
-        (850.0 * kx) as u32,
-        (1930.0 * ky) as u32,
-        (1200.0 * kx) as u32,
-        (2035.0 * ky) as u32,
+        src_rgba, src_w, src_h,
+        (800.0 * kx) as u32, (1900.0 * ky) as u32,
+        (1248.0 * kx) as u32, (2020.0 * ky) as u32,
     );
 
     let mut out = vec![0u8; (out_w * out_h * 4) as usize];
     for y in 0..out_h {
         let v = (y as f32 + 0.5) / sy;
-        let fill = if v >= SHORTS_V.0 && v < SHORTS_V.1 { shorts_base } else { shirt_base };
+        let fill = if v >= P6_SHORTS_V.0 && v < P6_SHORTS_V.1 { shorts_base } else { shirt_base };
         for x in 0..out_w {
             let idx = ((y * out_w + x) * 4) as usize;
-            out[idx] = fill[0];
-            out[idx + 1] = fill[1];
-            out[idx + 2] = fill[2];
+            out[idx..idx + 3].copy_from_slice(&fill);
             out[idx + 3] = 255;
         }
     }
@@ -155,86 +182,99 @@ pub fn kit21_to_pes6_rgba(src_rgba: &[u8], src_w: u32, src_h: u32, out_size: u32
                 let (px, py) = f(uu, vv);
                 let rgb = sample_rgb(src_rgba, src_w, src_h, px * kx, py * ky);
                 let idx = ((r * out_w + c) * 4) as usize;
-                out[idx] = rgb[0];
-                out[idx + 1] = rgb[1];
-                out[idx + 2] = rgb[2];
+                out[idx..idx + 3].copy_from_slice(&rgb);
             }
         }
     };
 
-    // 1. Shirt body (u 0..482, v 0..90) + collar strip (u 482..512, v 0..132)
-    let fw = (FRONT_X.1 - FRONT_X.0).abs();
-    let bw = (BACK_X.1 - BACK_X.0).abs();
-    let half = 256.0 * fw / (fw + bw);
-    put_box(&mut out, 0.0, 512.0, BODY_V.0, BODY_V.1, &|uu, vv| {
-        let tv = (vv - BODY_V.0) / (BODY_V.1 - BODY_V.0);
-        let a = (uu - (FRONT_CENTRE - half)).rem_euclid(512.0);
-        if a < 2.0 * half {
-            (lerp(a / (2.0 * half), FRONT_X.0, FRONT_X.1), lerp(tv, FRONT_Y.0, FRONT_Y.1))
-        } else {
-            (
-                lerp((a - 2.0 * half) / (512.0 - 2.0 * half), BACK_X.0, BACK_X.1),
-                lerp(tv, BACK_Y.0, BACK_Y.1),
-            )
-        }
+    // 1a. Front torso (u 35..280, v 0..90) + side/shoulder wrap (u 0..35 and u 280..314.5)
+    put_box(&mut out, 0.0, 314.5, 0.0, P6_BODY_V.1, &|uu, vv| {
+        let tv = ((vv - P6_BODY_V.0) / (P6_BODY_V.1 - P6_BODY_V.0)).clamp(0.0, 1.0);
+        let tu = ((uu - P6_FRONT_U.0) / (P6_FRONT_U.1 - P6_FRONT_U.0)).clamp(-0.12, 1.12);
+        (lerp(tu, K21_TORSO_X.0, K21_TORSO_X.1), lerp(tv, K21_FRONT_Y.0, K21_FRONT_Y.1))
     });
 
-    // Collar strip u 482..512, v 0..132
-    let c0 = (482.0 * sx).round() as u32;
-    let r1 = (132.0 * sy).round().min(out_h as f32) as u32;
-    for r in 0..r1 {
-        for c in c0..out_w {
+    // 1b. Back torso (u 314.5..482, v 0..90; u=314.5 is left side x=1344, u=481.5 is right side x=704)
+    put_box(&mut out, 314.5, 482.0, 0.0, P6_BODY_V.1, &|uu, vv| {
+        let tv = ((vv - P6_BODY_V.0) / (P6_BODY_V.1 - P6_BODY_V.0)).clamp(0.0, 1.0);
+        let tu = ((uu - P6_BACK_U.0) / (P6_BACK_U.1 - P6_BACK_U.0)).clamp(0.0, 1.0);
+        (lerp(tu, K21_TORSO_X.0, K21_TORSO_X.1), lerp(tv, K21_BACK_Y.0, K21_BACK_Y.1))
+    });
+
+    // 1c. Collar strip (u 482..512, v 0..90, rotated 90°) + collar fill (v 90..132) + captain armband (v 90..112)
+    for r in 0..((132.0 * sy).round().min(out_h as f32) as u32) {
+        for c in ((482.0 * sx).round() as u32)..out_w {
             let idx = ((r * out_w + c) * 4) as usize;
-            out[idx] = collar_base[0];
-            out[idx + 1] = collar_base[1];
-            out[idx + 2] = collar_base[2];
+            out[idx..idx + 3].copy_from_slice(&collar_base);
         }
     }
+    put_box(&mut out, P6_COLLAR_U.0, P6_COLLAR_U.1, P6_COLLAR_V.0, P6_COLLAR_V.1, &|uu, vv| {
+        let tu = ((uu - P6_COLLAR_U.0) / (P6_COLLAR_U.1 - P6_COLLAR_U.0)).clamp(0.0, 1.0);
+        let tv = ((vv - P6_COLLAR_V.0) / (P6_COLLAR_V.1 - P6_COLLAR_V.0)).clamp(0.0, 1.0);
+        (lerp(tv, K21_COLLAR.0.0, K21_COLLAR.0.1), lerp(tu, K21_COLLAR.1.0, K21_COLLAR.1.1))
+    });
+    put_box(&mut out, P6_COLLAR_U.0, P6_COLLAR_U.1, P6_ARMBAND_V.0, P6_ARMBAND_V.1, &|uu, vv| {
+        let tu = ((uu - P6_COLLAR_U.0) / (P6_COLLAR_U.1 - P6_COLLAR_U.0)).clamp(0.0, 1.0);
+        let tv = ((vv - P6_ARMBAND_V.0) / (P6_ARMBAND_V.1 - P6_ARMBAND_V.0)).clamp(0.0, 1.0);
+        (lerp(tv, K21_ARMBAND.0.0, K21_ARMBAND.0.1), lerp(tu, K21_ARMBAND.1.0, K21_ARMBAND.1.1))
+    });
 
-    // 2. Shorts: two legs (0..228, 228..456)
-    for (n, leg) in [LEG_L, LEG_R].iter().enumerate() {
-        let ((wx, hx), (ry0, ry1), side) = *leg;
-        let u_start = n as f32 * LEG_WIDTH;
-        put_box(&mut out, u_start, u_start + LEG_WIDTH, SHORTS_V.0, SHORTS_V.1, &|uu, vv| {
-            let tv = (vv - SHORTS_V.0) / (SHORTS_V.1 - SHORTS_V.0);
-            let mut tu = (uu - u_start) / LEG_WIDTH;
-            if n == 1 {
-                tu = 1.0 - tu;
-            }
+    // 2. Shorts: two legs (u 0..228, 228..456), cyclic wrap around outer side (+44.5 -> y=1590, front -> y=1745)
+    for (n, leg) in [K21_LEG_L, K21_LEG_R].iter().enumerate() {
+        let ((wx, hx), (ry0, ry1), side_y) = *leg;
+        let circ = ry1 - ry0;
+        let u_start = n as f32 * P6_LEG_W;
+        put_box(&mut out, u_start, u_start + P6_LEG_W, P6_SHORTS_V.0, P6_SHORTS_V.1, &|uu, vv| {
+            let tv = ((vv - P6_SHORTS_V.0) / (P6_SHORTS_V.1 - P6_SHORTS_V.0)).clamp(0.0, 1.0);
+            let local_u = if n == 1 { P6_LEG_W - (uu - u_start) } else { uu - u_start };
+            let d = ((local_u - P6_LEG_OUTER) / P6_LEG_W).rem_euclid(1.0);
+            let y = ry0 + ((side_y - ry0) + d * circ).rem_euclid(circ);
             let x = lerp(tv, wx, hx);
-            let out_t = LEG_OUTER / LEG_WIDTH;
-            let y = if tu <= out_t {
-                lerp(tu / out_t, ry1, side)
-            } else {
-                lerp((tu - out_t) / (1.0 - out_t), side, ry0)
-            };
             (x, y)
         });
     }
 
-    // 3. Sleeves: two sleeves (0..195, 195..390)
-    for (n, sl) in [SLEEVE_L, SLEEVE_R].iter().enumerate() {
-        let ((cx, shx), (sy0, sy1)) = *sl;
-        let u_start = n as f32 * SLEEVE_WIDTH;
-        put_box(&mut out, u_start, u_start + SLEEVE_WIDTH, SLEEVE_V.0, SLEEVE_V.1, &|uu, vv| {
-            let tv = (vv - SLEEVE_V.0) / (SLEEVE_V.1 - SLEEVE_V.0);
-            let mut tu = (uu - u_start) / SLEEVE_WIDTH;
+    // 3a. Short sleeves -> PES 6 v 160..217 (cuff at v=162, shoulder at v=216)
+    for (n, sl) in [K21_SHORT_SL_L, K21_SHORT_SL_R].iter().enumerate() {
+        let ((shx, cx), (sy0, sy1)) = *sl;
+        let u_start = n as f32 * P6_SLEEVE_W;
+        put_box(&mut out, u_start, u_start + P6_SLEEVE_W, 160.0, 217.0, &|uu, vv| {
+            let mut tu = ((uu - u_start) / P6_SLEEVE_W).clamp(0.0, 1.0);
             if n == 1 {
                 tu = 1.0 - tu;
             }
-            (lerp(tv, cx, shx), lerp(tu, sy0, sy1))
+            // vv=216 -> shoulder (shx), vv=162 -> short cuff (cx)
+            let tv = ((P6_SHORT_SLEEVE_V.0 - vv) / (P6_SHORT_SLEEVE_V.0 - P6_SHORT_SLEEVE_V.1)).clamp(0.0, 1.0);
+            (lerp(tv, shx, cx), lerp(tu, sy0, sy1))
         });
     }
 
-    // 4. Socks: two copies in u 389..512, v 160..208 and 208..256
-    let ((ty, fy), (sx0, sx1)) = SOCK_L;
-    let u_lo = SOCK_U.0.min(SOCK_U.1);
-    let u_hi = SOCK_U.0.max(SOCK_U.1);
-    for &(sv0, sv1) in &SOCK_V {
+    // 3b. Long-sleeve forearm -> PES 6 v 217..256 (elbow -> wrist cuff from K21_LONG_SL)
+    for (n, sl) in [K21_LONG_SL_L, K21_LONG_SL_R].iter().enumerate() {
+        let ((_, elx, wx), (sy0, sy1)) = *sl;
+        let u_start = n as f32 * P6_SLEEVE_W;
+        put_box(&mut out, u_start, u_start + P6_SLEEVE_W, 217.0, 256.0, &|uu, vv| {
+            let mut tu = ((uu - u_start) / P6_SLEEVE_W).clamp(0.0, 1.0);
+            if n == 1 {
+                tu = 1.0 - tu;
+            }
+            let tv = ((vv - P6_FOREARM_V.0) / (P6_FOREARM_V.1 - P6_FOREARM_V.0)).clamp(0.0, 1.0);
+            (lerp(tv, elx, wx), lerp(tu, sy0, sy1))
+        });
+    }
+
+    // 4. Socks: two copies in u 389..512 (top at u=512 -> y=640, foot at u=389 -> y=1150)
+    let u_lo = P6_SOCK_U.0.min(P6_SOCK_U.1);
+    let u_hi = P6_SOCK_U.0.max(P6_SOCK_U.1);
+    for (i, &(sv0, sv1)) in P6_SOCK_V.iter().enumerate() {
+        let (sx0, sx1) = if i == 0 { K21_SOCK_L_X } else { K21_SOCK_R_X };
         put_box(&mut out, u_lo, u_hi, sv0, sv1, &|uu, vv| {
-            let tu = (uu - SOCK_U.0) / (SOCK_U.1 - SOCK_U.0);
-            let tv = (vv - sv0) / (sv1 - sv0);
-            (lerp(tv, sx0, sx1), lerp(tu, ty, fy))
+            let tu = ((P6_SOCK_U.0 - uu) / (P6_SOCK_U.0 - P6_SOCK_U.1)).clamp(0.0, 1.0);
+            let mut tv = ((vv - sv0) / (sv1 - sv0)).clamp(0.0, 1.0);
+            if i == 1 {
+                tv = 1.0 - tv;
+            }
+            (lerp(tv, sx0, sx1), lerp(tu, K21_SOCK_Y.0, K21_SOCK_Y.1))
         });
     }
 
@@ -273,77 +313,93 @@ pub fn pes6_to_kit21_rgba_sized(pes6_rgba: &[u8], w: u32, h: u32, out_size: u32)
     let sy = h as f32 / 256.0;
 
     let shirt_col = median_box_rgb(
-        pes6_rgba,
-        w,
-        h,
-        (100.0 * sx) as u32,
-        (20.0 * sy) as u32,
-        (215.0 * sx) as u32,
-        (80.0 * sy) as u32,
+        pes6_rgba, w, h,
+        (100.0 * sx) as u32, (20.0 * sy) as u32,
+        (215.0 * sx) as u32, (80.0 * sy) as u32,
     );
+    let shorts_col = median_box_rgb(
+        pes6_rgba, w, h,
+        (60.0 * sx) as u32, (100.0 * sy) as u32,
+        (210.0 * sx) as u32, (150.0 * sy) as u32,
+    );
+    let socks_col = median_box_rgb(
+        pes6_rgba, w, h,
+        (410.0 * sx) as u32, (168.0 * sy) as u32,
+        (500.0 * sx) as u32, (248.0 * sy) as u32,
+    );
+
+    // Clean zone-aware background fill so 2D Texture View & mip seams never bleed wrong part colours
     let mut out = vec![0u8; (out_w * out_h * 4) as usize];
-    for p in out.chunks_exact_mut(4) {
-        p[0] = shirt_col[0];
-        p[1] = shirt_col[1];
-        p[2] = shirt_col[2];
-        p[3] = 255;
+    for y in 0..out_h {
+        let yf = (y as f32 + 0.5) * inv_k;
+        for x in 0..out_w {
+            let xf = (x as f32 + 0.5) * inv_k;
+            let col = if yf >= 1160.0 && yf < 1968.0 && (xf < 688.0 || xf >= 1360.0) {
+                shorts_col
+            } else if yf >= 628.0 && yf < 1160.0 && (xf < 405.0 || xf >= 1643.0) {
+                socks_col
+            } else {
+                shirt_col
+            };
+            let idx = ((y * out_w + x) * 4) as usize;
+            out[idx..idx + 3].copy_from_slice(&col);
+            out[idx + 3] = 255;
+        }
     }
 
     let sample_uv = |u: f32, v: f32| -> [u8; 3] {
-        sample_rgb(pes6_rgba, w, h, u.rem_euclid(512.0) * sx, v.clamp(0.0, 255.9) * sy)
+        sample_rgb(pes6_rgba, w, h, u.clamp(0.0, 511.9) * sx, v.clamp(0.0, 255.9) * sy)
     };
 
-    let fw = (FRONT_X.1 - FRONT_X.0).abs();
-    let bw = (BACK_X.1 - BACK_X.0).abs();
-    let half = 256.0 * fw / (fw + bw);
-
-    // Front shirt (2048 coords: x 580..1470, y 900..1900)
-    for y in sc(900.0)..sc(1900.0) {
+    // 1a. Front shirt (Comet torso x 704..1344 with bleed 680..1368, y 944..1890)
+    for y in sc(944.0)..sc(1890.0) {
         let yf = (y as f32 + 0.5) * inv_k;
-        let tv = ((yf - FRONT_Y.0) / (FRONT_Y.1 - FRONT_Y.0)).clamp(0.0, 1.0);
-        let v = lerp(tv, BODY_V.0, BODY_V.1);
-        for x in sc(580.0)..sc(1470.0) {
+        let tv = ((yf - K21_FRONT_Y.0) / (K21_FRONT_Y.1 - K21_FRONT_Y.0)).clamp(0.0, 1.0);
+        let v = lerp(tv, P6_BODY_V.0, P6_BODY_V.1);
+        for x in sc(680.0)..sc(1368.0) {
             let xf = (x as f32 + 0.5) * inv_k;
-            let tx = ((xf - FRONT_X.0) / (FRONT_X.1 - FRONT_X.0)).clamp(0.0, 1.0);
-            let u = FRONT_CENTRE - half + tx * (2.0 * half);
+            let tx = (xf - K21_TORSO_X.0) / (K21_TORSO_X.1 - K21_TORSO_X.0);
+            let u = lerp(tx, P6_FRONT_U.0, P6_FRONT_U.1).clamp(0.5, 314.0);
             let rgb = sample_uv(u, v);
             let idx = ((y * out_w + x) * 4) as usize;
             out[idx..idx + 3].copy_from_slice(&rgb);
         }
     }
 
-    // Back shirt (stored upside-down in PES 2021: x 640..1408, y 10..930)
-    for y in sc(10.0)..sc(930.0) {
+    // 1b. Back shirt (Comet torso x 704..1344 with bleed 680..1368, y 20..944; x=704 right side u=481.5, x=1344 left side u=314.5)
+    for y in sc(20.0)..sc(944.0) {
         let yf = (y as f32 + 0.5) * inv_k;
-        let tv = ((yf - BACK_Y.0) / (BACK_Y.1 - BACK_Y.0)).clamp(0.0, 1.0);
-        let v = lerp(tv, BODY_V.0, BODY_V.1);
-        for x in sc(640.0)..sc(1408.0) {
+        let tv = ((yf - K21_BACK_Y.0) / (K21_BACK_Y.1 - K21_BACK_Y.0)).clamp(0.0, 1.0);
+        let v = lerp(tv, P6_BODY_V.0, P6_BODY_V.1);
+        for x in sc(680.0)..sc(1368.0) {
             let xf = (x as f32 + 0.5) * inv_k;
-            let tx = ((xf - BACK_X.0) / (BACK_X.1 - BACK_X.0)).clamp(0.0, 1.0);
-            let u = (FRONT_CENTRE + half) + tx * (512.0 - 2.0 * half);
+            let tx = ((xf - K21_TORSO_X.0) / (K21_TORSO_X.1 - K21_TORSO_X.0)).clamp(0.0, 1.0);
+            let u = lerp(tx, P6_BACK_U.0, P6_BACK_U.1).clamp(314.5, 481.5);
             let rgb = sample_uv(u, v);
             let idx = ((y * out_w + x) * 4) as usize;
             out[idx..idx + 3].copy_from_slice(&rgb);
         }
     }
 
-    // Left & Right sleeves
-    for (n, sl) in [SLEEVE_L, SLEEVE_R].iter().enumerate() {
-        let ((cx, shx), (sy0, sy1)) = *sl;
-        let x_lo = sc(cx.min(shx));
-        let x_hi = sc(cx.max(shx));
-        let u_start = n as f32 * SLEEVE_WIDTH;
-        for y in sc(sy0)..sc(sy1) {
+    // 2a. SHORT SLEEVES (Comet x 420..764 left, 1284..1628 right, y 680..1222) -> PES 6 v 216..162!
+    for (n, sl, x_bleed) in [
+        (0usize, K21_SHORT_SL_L, (420.0f32, 766.0f32)),
+        (1usize, K21_SHORT_SL_R, (1282.0f32, 1628.0f32)),
+    ] {
+        let ((shx, cx), (sy0, sy1)) = sl;
+        let u_start = n as f32 * P6_SLEEVE_W;
+        for y in sc(sy0 - 4.0)..sc(sy1 + 4.0) {
             let yf = (y as f32 + 0.5) * inv_k;
             let mut tu = ((yf - sy0) / (sy1 - sy0)).clamp(0.0, 1.0);
             if n == 1 {
                 tu = 1.0 - tu;
             }
-            let u = u_start + tu * SLEEVE_WIDTH;
-            for x in x_lo..x_hi {
+            let u = u_start + tu * (P6_SLEEVE_W - 0.5);
+            for x in sc(x_bleed.0)..sc(x_bleed.1) {
                 let xf = (x as f32 + 0.5) * inv_k;
-                let tv = ((xf - cx) / (shx - cx)).clamp(0.0, 1.0);
-                let v = lerp(tv, SLEEVE_V.0, SLEEVE_V.1);
+                // tv = 0 at shoulder (shx) -> v=216, tv = 1 at short cuff (cx) -> v=162
+                let tv = ((xf - shx) / (cx - shx)).clamp(0.0, 1.0);
+                let v = lerp(tv, P6_SHORT_SLEEVE_V.0, P6_SHORT_SLEEVE_V.1);
                 let rgb = sample_uv(u, v);
                 let idx = ((y * out_w + x) * 4) as usize;
                 out[idx..idx + 3].copy_from_slice(&rgb);
@@ -351,29 +407,31 @@ pub fn pes6_to_kit21_rgba_sized(pes6_rgba: &[u8], w: u32, h: u32, out_size: u32)
         }
     }
 
-    // Left & Right shorts legs
-    for (n, leg) in [LEG_L, LEG_R].iter().enumerate() {
-        let ((wx, hx), (ry0, ry1), side) = *leg;
-        let x_lo = sc(wx.min(hx));
-        let x_hi = sc(wx.max(hx));
-        let u_start = n as f32 * LEG_WIDTH;
-        let out_t = LEG_OUTER / LEG_WIDTH;
-        for y in sc(ry0)..sc(ry1) {
+    // 2b. LONG SLEEVES (Comet x 4..700 left, 1348..2044 right, y 128..656) -> upper arm v 216..162 + forearm v 218..255.5
+    for (n, sl, x_bleed) in [
+        (0usize, K21_LONG_SL_L, (0.0f32, 700.0f32)),
+        (1usize, K21_LONG_SL_R, (1348.0f32, 2048.0f32)),
+    ] {
+        let ((shx, elx, wx), (sy0, sy1)) = sl;
+        let u_start = n as f32 * P6_SLEEVE_W;
+        for y in sc(128.0)..sc(656.0) {
             let yf = (y as f32 + 0.5) * inv_k;
-            let mut tu = if yf >= side {
-                out_t * (1.0 - (yf - side) / (ry1 - side).max(1.0))
-            } else {
-                out_t + (1.0 - out_t) * ((side - yf) / (side - ry0).max(1.0))
-            }
-            .clamp(0.0, 1.0);
+            let mut tu = ((yf - sy0) / (sy1 - sy0)).clamp(0.0, 1.0);
             if n == 1 {
                 tu = 1.0 - tu;
             }
-            let u = u_start + tu * LEG_WIDTH;
-            for x in x_lo..x_hi {
+            let u = u_start + tu * (P6_SLEEVE_W - 0.5);
+            for x in sc(x_bleed.0)..sc(x_bleed.1) {
                 let xf = (x as f32 + 0.5) * inv_k;
-                let tv = ((xf - wx) / (hx - wx)).clamp(0.0, 1.0);
-                let v = lerp(tv, SHORTS_V.0, SHORTS_V.1);
+                // Did we pass the elbow toward the wrist?
+                let on_forearm = if n == 0 { xf < elx } else { xf > elx };
+                let v = if !on_forearm {
+                    let tv = ((xf - shx) / (elx - shx)).clamp(0.0, 1.0);
+                    lerp(tv, P6_SHORT_SLEEVE_V.0, P6_SHORT_SLEEVE_V.1)
+                } else {
+                    let tv = ((xf - elx) / (wx - elx)).clamp(0.0, 1.0);
+                    lerp(tv, P6_FOREARM_V.0, P6_FOREARM_V.1)
+                };
                 let rgb = sample_uv(u, v);
                 let idx = ((y * out_w + x) * 4) as usize;
                 out[idx..idx + 3].copy_from_slice(&rgb);
@@ -381,24 +439,55 @@ pub fn pes6_to_kit21_rgba_sized(pes6_rgba: &[u8], w: u32, h: u32, out_size: u32)
         }
     }
 
-    // Left & Right socks
-    let ((ty, fy), _) = SOCK_L;
-    let y_lo = sc(ty.min(fy));
-    let y_hi = sc(ty.max(fy));
-    for (x_start_f, x_end_f, flip) in [(0.0f32, 462.0f32, false), (1586.0f32, 2048.0f32, true)] {
-        let xs = sc(x_start_f);
-        let xe = sc(x_end_f);
-        let span = (xe - xs).max(1) as f32;
-        for y in y_lo..y_hi {
+    // 3. SHORTS LEGS (Comet x 0..672 right leg, 1376..2048 left leg, y 1164..1956)
+    // Cyclic wrap around outer stripe (+44.5 at y=1590) so front of thigh (y=1745) maps to u ~ 90 (front crest/brand!)
+    for (n, leg, x_bleed) in [
+        (0usize, K21_LEG_L, (0.0f32, 672.0f32)),
+        (1usize, K21_LEG_R, (1376.0f32, 2048.0f32)),
+    ] {
+        let ((wx, hx), (ry0, ry1), side_y) = leg;
+        let circ = ry1 - ry0;
+        let u_start = n as f32 * P6_LEG_W;
+        for y in sc(1164.0)..sc(1956.0) {
             let yf = (y as f32 + 0.5) * inv_k;
-            let tu = ((yf - ty) / (fy - ty)).clamp(0.0, 1.0);
-            let u = lerp(tu, SOCK_U.0, SOCK_U.1);
-            for x in xs..xe {
-                let mut tv = (x - xs) as f32 / span;
-                if flip {
+            let d = ((yf - side_y) / circ).rem_euclid(1.0);
+            let local_u = (P6_LEG_OUTER + d * P6_LEG_W).rem_euclid(P6_LEG_W);
+            let u = u_start + if n == 1 { P6_LEG_W - local_u } else { local_u };
+            for x in sc(x_bleed.0)..sc(x_bleed.1) {
+                let xf = (x as f32 + 0.5) * inv_k;
+                // Avoid overwriting short sleeve underside notch (x 410..672, y < 1222)
+                if yf < 1222.0 && xf > 410.0 && xf < 1638.0 {
+                    continue;
+                }
+                let tv = ((xf - wx) / (hx - wx)).clamp(0.0, 1.0);
+                let v = lerp(tv, P6_SHORTS_V.0, P6_SHORTS_V.1);
+                let rgb = sample_uv(u, v);
+                let idx = ((y * out_w + x) * 4) as usize;
+                out[idx..idx + 3].copy_from_slice(&rgb);
+            }
+        }
+    }
+
+    // 4. SOCKS (Comet y 634..1156: top y=640 -> u=512, foot y=1150 -> u=389)
+    for (i, (xs_f, xe_f, bx0, bx1)) in [
+        (K21_SOCK_L_X.0, K21_SOCK_L_X.1, 0.0f32, 396.0f32),
+        (K21_SOCK_R_X.0, K21_SOCK_R_X.1, 1652.0f32, 2048.0f32),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let (sv0, sv1) = P6_SOCK_V[i];
+        for y in sc(634.0)..sc(1156.0) {
+            let yf = (y as f32 + 0.5) * inv_k;
+            let tu = ((yf - K21_SOCK_Y.0) / (K21_SOCK_Y.1 - K21_SOCK_Y.0)).clamp(0.0, 1.0);
+            let u = lerp(tu, P6_SOCK_U.0, P6_SOCK_U.1);
+            for x in sc(*bx0)..sc(*bx1) {
+                let xf = (x as f32 + 0.5) * inv_k;
+                let mut tv = ((xf - xs_f) / (xe_f - xs_f)).clamp(0.0, 1.0);
+                if i == 1 {
                     tv = 1.0 - tv;
                 }
-                let v = lerp(tv, SOCK_V[0].0, SOCK_V[0].1);
+                let v = lerp(tv, sv0, sv1);
                 let rgb = sample_uv(u, v);
                 let idx = ((y * out_w + x) * 4) as usize;
                 out[idx..idx + 3].copy_from_slice(&rgb);
@@ -406,12 +495,31 @@ pub fn pes6_to_kit21_rgba_sized(pes6_rgba: &[u8], w: u32, h: u32, out_size: u32)
         }
     }
 
-    // Collar strip at bottom (y 1910..2048)
-    let collar_col = sample_uv(496.0, 40.0);
-    for y in sc(1910.0)..out_h {
-        for x in 0..out_w {
+    // 5. Collar (x 664..1384, y 1866..2048) & Captain Armband (x 0..512, y 0..128)
+    for y in sc(K21_COLLAR.1.0)..out_h {
+        let yf = (y as f32 + 0.5) * inv_k;
+        let tu = ((yf - K21_COLLAR.1.0) / (K21_COLLAR.1.1 - K21_COLLAR.1.0)).clamp(0.0, 1.0);
+        let u = lerp(tu, P6_COLLAR_U.0, P6_COLLAR_U.1);
+        for x in sc(K21_COLLAR.0.0)..sc(K21_COLLAR.0.1) {
+            let xf = (x as f32 + 0.5) * inv_k;
+            let tv = ((xf - K21_COLLAR.0.0) / (K21_COLLAR.0.1 - K21_COLLAR.0.0)).clamp(0.0, 1.0);
+            let v = lerp(tv, P6_COLLAR_V.0, P6_COLLAR_V.1);
+            let rgb = sample_uv(u, v);
             let idx = ((y * out_w + x) * 4) as usize;
-            out[idx..idx + 3].copy_from_slice(&collar_col);
+            out[idx..idx + 3].copy_from_slice(&rgb);
+        }
+    }
+    for y in 0..sc(K21_ARMBAND.1.1) {
+        let yf = (y as f32 + 0.5) * inv_k;
+        let tu = ((yf - K21_ARMBAND.1.0) / (K21_ARMBAND.1.1 - K21_ARMBAND.1.0)).clamp(0.0, 1.0);
+        let u = lerp(tu, P6_COLLAR_U.0, P6_COLLAR_U.1);
+        for x in 0..sc(K21_ARMBAND.0.1) {
+            let xf = (x as f32 + 0.5) * inv_k;
+            let tv = ((xf - K21_ARMBAND.0.0) / (K21_ARMBAND.0.1 - K21_ARMBAND.0.0)).clamp(0.0, 1.0);
+            let v = lerp(tv, P6_ARMBAND_V.0, P6_ARMBAND_V.1);
+            let rgb = sample_uv(u, v);
+            let idx = ((y * out_w + x) * 4) as usize;
+            out[idx..idx + 3].copy_from_slice(&rgb);
         }
     }
 

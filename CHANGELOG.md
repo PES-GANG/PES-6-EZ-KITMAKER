@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.5
+- **Recalibrated bidirectional PES 6 `all.png` ↔ KitLab 2048×2048 UV conversion** (`uv_conv.rs`) against Comet `.glb` 3D meshes (`uv.ts`), `Conocimiento-PES6` doc 14, and real PES 6 HD kits (Chile, Arsenal, Boca Juniors, Barcelona):
+  - Added **short-sleeve** UV mapping (`x 490..762` & `1286..1558`, `y 684..1218` ↔ PES 6 `v 216→162`), which was previously unpainted, and two-stage **long-sleeve** mapping (upper arm `v 216→162` + forearm `v 218→255.5`).
+  - Fixed front torso (`x 704..1344` ↔ `u 35..280`, centred on `157.5`) and back torso (`u 481.5→314.5`, centred on `398.0`, no longer bleeding the `u 482..512` collar strip or mirroring left/right).
+  - Fixed shorts cyclic leg wrap (`y=1590` outer stripe `+44.5`, `y=1745` front crest/brand) and sock vertical orientation (`y 640→1150` = top `u 512` → foot `u 389`), plus rotated collar & captain armband strips and zone-clean 2D Texture View backgrounds.
+- **Kitserver combo shorts/socks variants & full shirt+shorts 3D thumbnails** (`gdb.rs`, `previews.ts`):
+  - Composites `shirt.folder` + `shorts.folder` + `socks.folder` (+ `mask` RGB channels and `overlay = "patch.png"`) from `config.txt` (e.g. `Aldosivi/pa-2`), and renders **shirt + shorts** together in team card thumbnails (`THUMB_V = 4`) so alternate-shorts kits visibly show their different shorts.
+- **Exact PES Editor AIo Option File & team/league discovery + global accent-insensitive team search** (`option_file.rs`, `teams.rs`, `Teams.tsx`):
+  - Extracts the exact `Documents\KONAMI\<save_folder>` string directly from `PES6.exe` (`{20418978-752D-491c-AF1E-A2EDE086E000}`), decodes Windows-1252 (`0x80..0x9F`), applies `GdbAssets.pretty()` clean league titles in real PES 6 league order, groups national teams by continent under `Internacional`, ignores unpublished `.peslab6` drafts, and searches globally across all teams ignoring accents and matching name/abbr/league/ID.
+
 ## 0.2.4
 - Fixed cloned kits and missing away/third kits (`p2`, `p3`) in PES 6 GDB folders containing Kitserver combo variants (`pa-2`, `pb-1`, `pb-2`, `pc-2`):
   - Two-pass slot assignment ensures canonical folders (`pa`/`pb`/`pc`/`pd` → `p1`/`p2`/`p3`/`p4`, `ga`/`gb` → `g1`/`g2`) never collide with variant folders.

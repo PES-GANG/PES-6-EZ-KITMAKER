@@ -300,7 +300,7 @@ pub fn load_teams(gi: &GameIndex) -> Result<Vec<TeamInfo>> {
     use crate::pes6::gdb::{decode_pes6_text, read_pes6_team_folder};
     use crate::pes6::option_file::{
         clean_folder_team_name, default_league_name, default_nation_name, parse_uni_map_sections,
-        read_exe_club_leagues, read_peslab6_teams, CLUB_LEAGUE_SLOTS,
+        read_exe_club_leagues, read_exe_national_regions, read_peslab6_teams, CLUB_LEAGUE_SLOTS,
     };
 
     let kits_root = gi.paths.kits_root.clone();
@@ -403,7 +403,30 @@ pub fn load_teams(gi: &GameIndex) -> Result<Vec<TeamInfo>> {
         })
         .collect();
 
-    // 2. National teams (GDB IDs 0..=63) in parallel
+    // 2. National teams (GDB IDs 0..=63) grouped by PES 6 national regions (like PES Editor AIo LeagueGroups.java)
+    let nat_regions = read_exe_national_regions(gi.paths.exe.as_deref());
+    let mut nat_region_names: Vec<((i32, i32), String, u32)> = Vec::with_capacity(nat_regions.len());
+    for (r_idx, &((first, last), def_label)) in nat_regions.iter().enumerate() {
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for id in (first as u32)..=(last as u32) {
+            if let Some(sec) = map_sections.get(&id) {
+                // Merge "Europa A" / "Europa B" into "Europa" when appropriate
+                let clean = sec
+                    .trim_end_matches(" A")
+                    .trim_end_matches(" B")
+                    .trim()
+                    .to_string();
+                *counts.entry(if clean.is_empty() { sec.clone() } else { clean }).or_insert(0) += 1;
+            }
+        }
+        let best = counts
+            .into_iter()
+            .max_by_key(|(_, c)| *c)
+            .map(|(n, _)| n)
+            .unwrap_or_else(|| def_label.to_string());
+        nat_region_names.push(((first, last), best, 20 + r_idx as u32));
+    }
+
     let nats: Vec<TeamInfo> = (0..64usize)
         .into_par_iter()
         .map(|nat_idx| {
@@ -419,13 +442,18 @@ pub fn load_teams(gi: &GameIndex) -> Result<Vec<TeamInfo>> {
                 .take(3)
                 .collect::<String>()
                 .to_uppercase();
+            let (region_name, tier) = nat_region_names
+                .iter()
+                .find(|((f, l), _, _)| (id as i32) >= *f && (id as i32) <= *l)
+                .map(|(_, n, t)| (n.clone(), Some(*t)))
+                .unwrap_or_else(|| ("Selecciones".to_string(), Some(29)));
             TeamInfo {
                 id,
                 name,
                 abbr,
                 country: "Internacional".into(),
-                league: "National Teams".into(),
-                tier: None,
+                league: region_name,
+                tier,
                 kit_folder,
                 managed_by_us,
                 slots,
@@ -435,7 +463,7 @@ pub fn load_teams(gi: &GameIndex) -> Result<Vec<TeamInfo>> {
         .collect();
     out.extend(nats);
 
-    // 3. PESLab6 external teams (GDB IDs 296..=3193), if present
+    // 3. PESLab6 external teams (GDB IDs 296..=3193), only when published runtime exists
     for (id, name, abbr, league) in read_peslab6_teams(&gi.paths.root) {
         let (kit_folder, managed_by_us, slots) = build_slots(id);
         out.push(TeamInfo {
@@ -444,7 +472,7 @@ pub fn load_teams(gi: &GameIndex) -> Result<Vec<TeamInfo>> {
             abbr,
             country: league.clone(),
             league,
-            tier: Some(1),
+            tier: Some(15),
             kit_folder,
             managed_by_us,
             slots,
