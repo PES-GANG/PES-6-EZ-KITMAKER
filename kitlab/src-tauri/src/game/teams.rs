@@ -299,27 +299,41 @@ fn categorize(name: &str, country: Option<String>, league: String, tier: Option<
 pub fn load_teams(gi: &GameIndex) -> Result<Vec<TeamInfo>> {
     use crate::pes6::gdb::{decode_pes6_text, read_pes6_team_folder};
     use crate::pes6::option_file::{
-        clean_folder_team_name, default_league_name, default_nation_name, read_exe_club_leagues, read_peslab6_teams,
+        clean_folder_team_name, default_league_name, default_nation_name, parse_uni_map_sections,
+        read_exe_club_leagues, read_peslab6_teams, CLUB_LEAGUE_SLOTS,
     };
 
     let kits_root = gi.paths.kits_root.clone();
-    let map = kits_root
+    let map_text = kits_root
         .as_ref()
         .and_then(|k| std::fs::read(k.join("map.txt")).ok())
-        .map(|b| {
-            let (txt, _, _) = decode_pes6_text(&b);
-            effective_map(parse_map(&txt))
-        })
+        .map(|b| decode_pes6_text(&b).0)
         .unwrap_or_default();
+    let map = effective_map(parse_map(&map_text));
+    let map_sections = parse_uni_map_sections(&map_text);
 
     let of = gi.pes6_of.as_deref();
     let ranges = read_exe_club_leagues(gi.paths.exe.as_deref());
     let mut league_names: Vec<String> = Vec::with_capacity(8);
-    for idx in 0..8 {
-        let name = of
-            .and_then(|o| o.league_name(idx))
-            .unwrap_or_else(|| default_league_name(idx).to_string());
-        league_names.push(name);
+    for g in 0..8 {
+        let mut name = CLUB_LEAGUE_SLOTS[g].and_then(|slot| of.and_then(|o| o.league_name(slot)));
+        if name.is_none() {
+            let (first, last) = ranges[g];
+            if first >= 64 && last >= first {
+                let mut seen: Vec<String> = Vec::new();
+                for id in (first as u32)..=(last as u32) {
+                    if let Some(sec) = map_sections.get(&id) {
+                        if !seen.contains(sec) {
+                            seen.push(sec.clone());
+                        }
+                    }
+                }
+                if !seen.is_empty() && seen.len() <= 3 {
+                    name = Some(seen.join(" / "));
+                }
+            }
+        }
+        league_names.push(name.unwrap_or_else(|| default_league_name(g).to_string()));
     }
 
     let build_slots = |id: u32| -> (Option<String>, bool, Vec<KitSlotInfo>) {

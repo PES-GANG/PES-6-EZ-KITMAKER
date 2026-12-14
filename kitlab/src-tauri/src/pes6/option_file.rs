@@ -289,12 +289,64 @@ pub fn read_exe_club_leagues(exe_path: Option<&Path>) -> Vec<(i32, i32)> {
     if valid { out } else { default_ranges }
 }
 
+pub const CLUB_LEAGUE_SLOTS: [Option<usize>; 8] = [
+    Some(1), // Premier League / English league
+    Some(2), // Ligue 1 / French league
+    Some(4), // Serie A / Italian league
+    Some(5), // Eredivisie / Dutch league
+    Some(6), // Primera División / Spanish league
+    None,    // League A (name from GDB/uni/map.txt section)
+    None,    // League B (name from GDB/uni/map.txt section)
+    None,    // League C (name from GDB/uni/map.txt section)
+];
+
 pub fn default_nation_name(idx: usize) -> &'static str {
     DEFAULT_NATIONS.get(idx).copied().unwrap_or("National Team")
 }
 
 pub fn default_league_name(idx: usize) -> &'static str {
     EXE_DEFAULT_LEAGUES.get(idx).copied().unwrap_or("Clubs")
+}
+
+/// Parse `# Section Header` comments (or top-level folder names) from `GDB/uni/map.txt`,
+/// mirroring PES Editor AIo's `GdbAssets.group(kitId)`.
+pub fn parse_uni_map_sections(map_text: &str) -> HashMap<u32, String> {
+    let mut out: HashMap<u32, String> = HashMap::new();
+    let mut current_header: Option<String> = None;
+    for raw in map_text.lines() {
+        let l = raw.trim();
+        if l.is_empty() {
+            continue;
+        }
+        if let Some(rest) = l.strip_prefix('#') {
+            let h = rest.trim_start_matches('#').trim();
+            let low = h.to_ascii_lowercase();
+            let is_commented_entry = h
+                .split_once(',')
+                .map(|(a, _)| !a.trim().is_empty() && a.trim().chars().all(|c| c.is_ascii_digit()))
+                .unwrap_or(false);
+            if !h.is_empty()
+                && !is_commented_entry
+                && !low.starts_with("kc-")
+                && !low.starts_with("kitcreator")
+                && !low.starts_with("map generated")
+                && !low.starts_with("last updated")
+                && !low.starts_with("format")
+            {
+                current_header = Some(h.to_string());
+            }
+            continue;
+        }
+        let Some((id_s, rhs)) = l.split_once(',') else { continue };
+        let Ok(id) = id_s.trim().parse::<u32>() else { continue };
+        let path = rhs.trim().trim_matches('"').trim();
+        if let Some(ref h) = current_header {
+            out.insert(id, h.clone());
+        } else if let Some(top) = path.split(['\\', '/']).next().map(str::trim).filter(|s| !s.is_empty()) {
+            out.insert(id, top.to_string());
+        }
+    }
+    out
 }
 
 /// Clean a GDB folder name like `"131 FK Bodo Glimt 25-26"` into `"FK Bodo Glimt"`.

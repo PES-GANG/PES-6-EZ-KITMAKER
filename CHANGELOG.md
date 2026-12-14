@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.3
+- Fixed club league names and club-to-league mapping to match **PES Editor AIo** (`LeagueGroups.java` + `GdbAssets.java`):
+  - Uses the real PES 6 Option File league slots (`[1, 2, 4, 5, 6]` for Premier League, Ligue 1, Serie A, Eredivisie, Primera División) instead of `0..7`.
+  - Reads `# Section Header` comments from `GDB/uni/map.txt` for League A / B / C (e.g. `Combinado Sudamericano`, `Liga Profesional`) and unedited league slots.
+
 ## 0.2.2
 - Fixed blank kit thumbnails in the team grid (and UV wireframe overlay): `previews.ts` and `uvmesh.ts` now fall back to the bundled Comet `.glb` 3D kit models (`public/models/`) whenever PES 2021 `.fmdl` files are absent (which is always the case in PES 6).
 
