@@ -256,11 +256,19 @@ pub fn kit21_to_pes6_rgba(src_rgba: &[u8], src_w: u32, src_h: u32, out_size: u32
     out
 }
 
-/// Convert a PES 6 `all.png` (any resolution, 512x256 UV units) into a 2048x2048 RGBA KitLab texture
-/// so PES KitLab displays existing PES 6 kits on its 3D mannequin and in `Edit game kit`.
+/// Convert a PES 6 `all.png` (any resolution, 512x256 UV units) into a 2048x2048 RGBA KitLab texture.
 pub fn pes6_to_kit21_rgba(pes6_rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
-    let out_w = 2048u32;
-    let out_h = 2048u32;
+    pes6_to_kit21_rgba_sized(pes6_rgba, w, h, 2048)
+}
+
+/// Fast direct-to-mipsize conversion of a PES 6 `all.png` into an `out_size x out_size` KitLab RGBA texture
+/// (e.g. `256` or `512` for thumbnails = 16x-64x faster than rendering 2048x2048 and downscaling).
+pub fn pes6_to_kit21_rgba_sized(pes6_rgba: &[u8], w: u32, h: u32, out_size: u32) -> Vec<u8> {
+    let out_w = out_size.clamp(64, 2048);
+    let out_h = out_w;
+    let inv_k = 2048.0 / out_w as f32;
+    let sc = |v: f32| -> u32 { ((v / inv_k).round() as u32).min(out_w) };
+
     let sx = w as f32 / 512.0;
     let sy = h as f32 / 256.0;
 
@@ -289,12 +297,14 @@ pub fn pes6_to_kit21_rgba(pes6_rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
     let bw = (BACK_X.1 - BACK_X.0).abs();
     let half = 256.0 * fw / (fw + bw);
 
-    // Front shirt (x 580..1470, y 900..1900)
-    for y in 900u32..1900 {
-        let tv = ((y as f32 - FRONT_Y.0) / (FRONT_Y.1 - FRONT_Y.0)).clamp(0.0, 1.0);
+    // Front shirt (2048 coords: x 580..1470, y 900..1900)
+    for y in sc(900.0)..sc(1900.0) {
+        let yf = (y as f32 + 0.5) * inv_k;
+        let tv = ((yf - FRONT_Y.0) / (FRONT_Y.1 - FRONT_Y.0)).clamp(0.0, 1.0);
         let v = lerp(tv, BODY_V.0, BODY_V.1);
-        for x in 580u32..1470 {
-            let tx = ((x as f32 - FRONT_X.0) / (FRONT_X.1 - FRONT_X.0)).clamp(0.0, 1.0);
+        for x in sc(580.0)..sc(1470.0) {
+            let xf = (x as f32 + 0.5) * inv_k;
+            let tx = ((xf - FRONT_X.0) / (FRONT_X.1 - FRONT_X.0)).clamp(0.0, 1.0);
             let u = FRONT_CENTRE - half + tx * (2.0 * half);
             let rgb = sample_uv(u, v);
             let idx = ((y * out_w + x) * 4) as usize;
@@ -303,11 +313,13 @@ pub fn pes6_to_kit21_rgba(pes6_rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
     }
 
     // Back shirt (stored upside-down in PES 2021: x 640..1408, y 10..930)
-    for y in 10u32..930 {
-        let tv = ((y as f32 - BACK_Y.0) / (BACK_Y.1 - BACK_Y.0)).clamp(0.0, 1.0);
+    for y in sc(10.0)..sc(930.0) {
+        let yf = (y as f32 + 0.5) * inv_k;
+        let tv = ((yf - BACK_Y.0) / (BACK_Y.1 - BACK_Y.0)).clamp(0.0, 1.0);
         let v = lerp(tv, BODY_V.0, BODY_V.1);
-        for x in 640u32..1408 {
-            let tx = ((x as f32 - BACK_X.0) / (BACK_X.1 - BACK_X.0)).clamp(0.0, 1.0);
+        for x in sc(640.0)..sc(1408.0) {
+            let xf = (x as f32 + 0.5) * inv_k;
+            let tx = ((xf - BACK_X.0) / (BACK_X.1 - BACK_X.0)).clamp(0.0, 1.0);
             let u = (FRONT_CENTRE + half) + tx * (512.0 - 2.0 * half);
             let rgb = sample_uv(u, v);
             let idx = ((y * out_w + x) * 4) as usize;
@@ -318,17 +330,19 @@ pub fn pes6_to_kit21_rgba(pes6_rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
     // Left & Right sleeves
     for (n, sl) in [SLEEVE_L, SLEEVE_R].iter().enumerate() {
         let ((cx, shx), (sy0, sy1)) = *sl;
-        let x_lo = cx.min(shx) as u32;
-        let x_hi = cx.max(shx) as u32;
+        let x_lo = sc(cx.min(shx));
+        let x_hi = sc(cx.max(shx));
         let u_start = n as f32 * SLEEVE_WIDTH;
-        for y in (sy0 as u32)..(sy1 as u32) {
-            let mut tu = ((y as f32 - sy0) / (sy1 - sy0)).clamp(0.0, 1.0);
+        for y in sc(sy0)..sc(sy1) {
+            let yf = (y as f32 + 0.5) * inv_k;
+            let mut tu = ((yf - sy0) / (sy1 - sy0)).clamp(0.0, 1.0);
             if n == 1 {
                 tu = 1.0 - tu;
             }
             let u = u_start + tu * SLEEVE_WIDTH;
             for x in x_lo..x_hi {
-                let tv = ((x as f32 - cx) / (shx - cx)).clamp(0.0, 1.0);
+                let xf = (x as f32 + 0.5) * inv_k;
+                let tv = ((xf - cx) / (shx - cx)).clamp(0.0, 1.0);
                 let v = lerp(tv, SLEEVE_V.0, SLEEVE_V.1);
                 let rgb = sample_uv(u, v);
                 let idx = ((y * out_w + x) * 4) as usize;
@@ -340,12 +354,12 @@ pub fn pes6_to_kit21_rgba(pes6_rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
     // Left & Right shorts legs
     for (n, leg) in [LEG_L, LEG_R].iter().enumerate() {
         let ((wx, hx), (ry0, ry1), side) = *leg;
-        let x_lo = wx.min(hx) as u32;
-        let x_hi = wx.max(hx) as u32;
+        let x_lo = sc(wx.min(hx));
+        let x_hi = sc(wx.max(hx));
         let u_start = n as f32 * LEG_WIDTH;
         let out_t = LEG_OUTER / LEG_WIDTH;
-        for y in (ry0 as u32)..(ry1 as u32) {
-            let yf = y as f32;
+        for y in sc(ry0)..sc(ry1) {
+            let yf = (y as f32 + 0.5) * inv_k;
             let mut tu = if yf >= side {
                 out_t * (1.0 - (yf - side) / (ry1 - side).max(1.0))
             } else {
@@ -357,7 +371,8 @@ pub fn pes6_to_kit21_rgba(pes6_rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
             }
             let u = u_start + tu * LEG_WIDTH;
             for x in x_lo..x_hi {
-                let tv = ((x as f32 - wx) / (hx - wx)).clamp(0.0, 1.0);
+                let xf = (x as f32 + 0.5) * inv_k;
+                let tv = ((xf - wx) / (hx - wx)).clamp(0.0, 1.0);
                 let v = lerp(tv, SHORTS_V.0, SHORTS_V.1);
                 let rgb = sample_uv(u, v);
                 let idx = ((y * out_w + x) * 4) as usize;
@@ -368,14 +383,18 @@ pub fn pes6_to_kit21_rgba(pes6_rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
 
     // Left & Right socks
     let ((ty, fy), _) = SOCK_L;
-    let y_lo = ty.min(fy) as u32;
-    let y_hi = ty.max(fy) as u32;
-    for (x_start, x_end, flip) in [(0u32, 462u32, false), (1586u32, 2048u32, true)] {
+    let y_lo = sc(ty.min(fy));
+    let y_hi = sc(ty.max(fy));
+    for (x_start_f, x_end_f, flip) in [(0.0f32, 462.0f32, false), (1586.0f32, 2048.0f32, true)] {
+        let xs = sc(x_start_f);
+        let xe = sc(x_end_f);
+        let span = (xe - xs).max(1) as f32;
         for y in y_lo..y_hi {
-            let tu = ((y as f32 - ty) / (fy - ty)).clamp(0.0, 1.0);
+            let yf = (y as f32 + 0.5) * inv_k;
+            let tu = ((yf - ty) / (fy - ty)).clamp(0.0, 1.0);
             let u = lerp(tu, SOCK_U.0, SOCK_U.1);
-            for x in x_start..x_end {
-                let mut tv = (x - x_start) as f32 / (x_end - x_start) as f32;
+            for x in xs..xe {
+                let mut tv = (x - xs) as f32 / span;
                 if flip {
                     tv = 1.0 - tv;
                 }
@@ -389,7 +408,7 @@ pub fn pes6_to_kit21_rgba(pes6_rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
 
     // Collar strip at bottom (y 1910..2048)
     let collar_col = sample_uv(496.0, 40.0);
-    for y in 1910u32..2048 {
+    for y in sc(1910.0)..out_h {
         for x in 0..out_w {
             let idx = ((y * out_w + x) * 4) as usize;
             out[idx..idx + 3].copy_from_slice(&collar_col);

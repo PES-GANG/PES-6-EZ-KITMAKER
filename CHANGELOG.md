@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1
+- Fixed startup freeze and high disk I/O spike (`50+ MB/s`) on large PES 6 GDB patches:
+  - Disabled automatic `WorldMismatchModal` scan on startup (still available on demand in `Settings > Check team IDs`) and recognized PES 6 GDB numeric-prefix folder names (`000 Austria`, `064 Arsenal`, etc.).
+  - Added direct-to-mip UV conversion (`pes6_to_kit21_rgba_sized`) so kit thumbnails decode directly at `256×256` / `512×512` instead of rendering `2048×2048` and downscaling (up to 64× less pixel work).
+  - Cached the scanned team list in `list_teams` (with automatic cache invalidation after `export_team`, `restore_original`, and `activate_snapshot`) instead of re-scanning all 204+ GDB folders twice on startup.
+  - Parallelized club and national team GDB folder scanning with `rayon`.
+
 ## 0.2.0
 - Replaced the prototype PySide6 UI with the **full PES KitLab UI** (Tauri 2 + React 18 + Three.js + Rust, ported from `PES-KitLab-EZ-EDITION` v0.0.24 / `PES KitLab` 0.6.165).
 - Native PES 6 Rust backend (`kitlab/src-tauri/src/pes6/`):

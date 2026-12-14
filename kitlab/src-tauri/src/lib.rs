@@ -425,12 +425,16 @@ async fn open_game(app: AppHandle, root: String) -> R<GameStatus> {
 async fn list_teams(app: AppHandle) -> R<Vec<TeamInfo>> {
     blocking(move || {
         let st = app.state::<AppState>();
+        let cached = st.teams.lock().unwrap().clone();
+        if !cached.is_empty() {
+            return Ok(cached);
+        }
         if let Ok(gi) = st.gi() {
             let t = load_teams(&gi.read().unwrap()).map_err(e2s)?;
-            *st.teams.lock().unwrap() = t;
+            *st.teams.lock().unwrap() = t.clone();
+            return Ok(t);
         }
-        let t = st.teams.lock().unwrap().clone();
-        Ok(t)
+        Ok(vec![])
     }).await
 }
 
@@ -542,9 +546,9 @@ async fn read_kit_texture(app: AppHandle, team_id: u32, slot: String, part: Stri
             let Some((w, h, pes6_rgba)) = pes6::gdb::load_pes6_slot_rgba(&sd) else {
                 return Ok(Response::new(vec![]));
             };
-            let kit21 = pes6::uv_conv::pes6_to_kit21_rgba(&pes6_rgba, w, h);
-            let (mw, mh, mdata) = downscale_mip(kit21, 2048, 2048, mip);
-            return Ok(rgba_response(mw, mh, mdata));
+            let target_sz = (2048u32 >> mip.min(4)).max(128);
+            let kit21 = pes6::uv_conv::pes6_to_kit21_rgba_sized(&pes6_rgba, w, h, target_sz);
+            return Ok(rgba_response(target_sz, target_sz, kit21));
         }
         let file = match part.as_str() {
             "back" => sd.back_numbers,
@@ -888,6 +892,7 @@ async fn export_team(app: AppHandle, request: Request<'_>) -> R<ExportResult> {
         let p = move |m: &str| progress(&a2, m);
         let keep = h["keepAs"].as_str().map(str::to_string);
         let r = st.store()?.export_team(&t, &blobs, &project, thumb, &fmt, &p, keep.as_deref()).map_err(e2s);
+        if r.is_ok() { st.teams.lock().unwrap().clear(); }
         progress(&app, "");
         r
     }).await
@@ -915,7 +920,12 @@ async fn export_kitserver(app: AppHandle, request: Request<'_>) -> R<String> {
 
 #[tauri::command]
 async fn restore_original(app: AppHandle, team_id: u32) -> R<ExportResult> {
-    blocking(move || app.state::<AppState>().store()?.restore_original(team_id).map_err(e2s)).await
+    blocking(move || {
+        let st = app.state::<AppState>();
+        let r = st.store()?.restore_original(team_id).map_err(e2s);
+        if r.is_ok() { st.teams.lock().unwrap().clear(); }
+        r
+    }).await
 }
 /// Why the game may not show this team's kits (club of an editable-kits pack), or None.
 #[tauri::command]
@@ -935,8 +945,11 @@ fn delete_snapshot(st: State<AppState>, team_id: u32, id: String) -> R<()> { st.
 #[tauri::command]
 async fn activate_snapshot(app: AppHandle, team_id: u32, id: String) -> R<ExportResult> {
     blocking(move || {
-        let s = app.state::<AppState>().store()?;
-        if id == "original" { s.restore_original(team_id) } else { s.activate_snapshot(team_id, &id) }.map_err(e2s)
+        let st = app.state::<AppState>();
+        let s = st.store()?;
+        let r = if id == "original" { s.restore_original(team_id) } else { s.activate_snapshot(team_id, &id) }.map_err(e2s);
+        if r.is_ok() { st.teams.lock().unwrap().clear(); }
+        r
     }).await
 }
 #[tauri::command]
@@ -953,8 +966,9 @@ fn decode_stored_or_ftex_kit(b: &[u8], mip: u32) -> R<(u32, u32, Vec<u8>)> {
         return Ok((img.width, img.height, img.data));
     }
     let img = image::load_from_memory(b).map_err(e2s)?.to_rgba8();
-    let kit21 = pes6::uv_conv::pes6_to_kit21_rgba(img.as_raw(), img.width(), img.height());
-    Ok(downscale_mip(kit21, 2048, 2048, mip))
+    let target_sz = (2048u32 >> mip.min(4)).max(128);
+    let kit21 = pes6::uv_conv::pes6_to_kit21_rgba_sized(img.as_raw(), img.width(), img.height(), target_sz);
+    Ok((target_sz, target_sz, kit21))
 }
 
 #[tauri::command]

@@ -345,74 +345,81 @@ pub fn load_teams(gi: &GameIndex) -> Result<Vec<TeamInfo>> {
             || gdb.join("emblems").join(format!("{id}.png")).is_file()
     };
 
-    let mut out: Vec<TeamInfo> = Vec::with_capacity(220);
+    use rayon::prelude::*;
 
-    // 1. Clubs (GDB IDs 64..=203)
-    for club_idx in 0..140usize {
-        let id = (club_idx + 64) as u32;
-        let (kit_folder, managed_by_us, slots) = build_slots(id);
-        let name = of
-            .map(|o| o.club_name(club_idx))
-            .filter(|s| !s.is_empty() && !s.starts_with('<'))
-            .or_else(|| kit_folder.as_deref().and_then(clean_folder_team_name))
-            .unwrap_or_else(|| format!("Club {club_idx}"));
-        let abbr = of
-            .map(|o| o.club_abbr(club_idx))
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| name.chars().filter(|c| c.is_alphanumeric()).take(3).collect::<String>().to_uppercase());
+    // 1. Clubs (GDB IDs 64..=203) in parallel
+    let mut out: Vec<TeamInfo> = (0..140usize)
+        .into_par_iter()
+        .map(|club_idx| {
+            let id = (club_idx + 64) as u32;
+            let (kit_folder, managed_by_us, slots) = build_slots(id);
+            let name = of
+                .map(|o| o.club_name(club_idx))
+                .filter(|s| !s.is_empty() && !s.starts_with('<'))
+                .or_else(|| kit_folder.as_deref().and_then(clean_folder_team_name))
+                .unwrap_or_else(|| format!("Club {club_idx}"));
+            let abbr = of
+                .map(|o| o.club_abbr(club_idx))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| name.chars().filter(|c| c.is_alphanumeric()).take(3).collect::<String>().to_uppercase());
 
-        let mut league = "Other Clubs".to_string();
-        let mut tier = Some(9u32);
-        for (g, &(first, last)) in ranges.iter().enumerate() {
-            if first != -1 && (id as i32) >= first && (id as i32) <= last {
-                league = league_names[g].clone();
-                tier = Some((g as u32) + 1);
-                break;
+            let mut league = "Other Clubs".to_string();
+            let mut tier = Some(9u32);
+            for (g, &(first, last)) in ranges.iter().enumerate() {
+                if first != -1 && (id as i32) >= first && (id as i32) <= last {
+                    league = league_names[g].clone();
+                    tier = Some((g as u32) + 1);
+                    break;
+                }
             }
-        }
-        let has_emblem = has_png_emblem(id) || of.and_then(|o| o.club_emblem_rgba(club_idx)).is_some();
+            let has_emblem = has_png_emblem(id) || of.and_then(|o| o.club_emblem_rgba(club_idx)).is_some();
 
-        out.push(TeamInfo {
-            id,
-            name,
-            abbr,
-            country: league.clone(),
-            league,
-            tier,
-            kit_folder,
-            managed_by_us,
-            slots,
-            has_emblem,
-        });
-    }
+            TeamInfo {
+                id,
+                name,
+                abbr,
+                country: league.clone(),
+                league,
+                tier,
+                kit_folder,
+                managed_by_us,
+                slots,
+                has_emblem,
+            }
+        })
+        .collect();
 
-    // 2. National teams (GDB IDs 0..=63)
-    for nat_idx in 0..64usize {
-        let id = nat_idx as u32;
-        let (kit_folder, managed_by_us, slots) = build_slots(id);
-        let name = kit_folder
-            .as_deref()
-            .and_then(clean_folder_team_name)
-            .unwrap_or_else(|| default_nation_name(nat_idx).to_string());
-        let abbr = name
-            .chars()
-            .filter(|c| c.is_alphanumeric())
-            .take(3)
-            .collect::<String>()
-            .to_uppercase();
-        out.push(TeamInfo {
-            id,
-            name,
-            abbr,
-            country: "Internacional".into(),
-            league: "National Teams".into(),
-            tier: None,
-            kit_folder,
-            managed_by_us,
-            slots,
-            has_emblem: has_png_emblem(id),
-        });
-    }
+    // 2. National teams (GDB IDs 0..=63) in parallel
+    let nats: Vec<TeamInfo> = (0..64usize)
+        .into_par_iter()
+        .map(|nat_idx| {
+            let id = nat_idx as u32;
+            let (kit_folder, managed_by_us, slots) = build_slots(id);
+            let name = kit_folder
+                .as_deref()
+                .and_then(clean_folder_team_name)
+                .unwrap_or_else(|| default_nation_name(nat_idx).to_string());
+            let abbr = name
+                .chars()
+                .filter(|c| c.is_alphanumeric())
+                .take(3)
+                .collect::<String>()
+                .to_uppercase();
+            TeamInfo {
+                id,
+                name,
+                abbr,
+                country: "Internacional".into(),
+                league: "National Teams".into(),
+                tier: None,
+                kit_folder,
+                managed_by_us,
+                slots,
+                has_emblem: has_png_emblem(id),
+            }
+        })
+        .collect();
+    out.extend(nats);
 
     // 3. PESLab6 external teams (GDB IDs 296..=3193), if present
     for (id, name, abbr, league) in read_peslab6_teams(&gi.paths.root) {

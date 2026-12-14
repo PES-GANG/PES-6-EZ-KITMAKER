@@ -92,8 +92,8 @@ export async function checkWorldMismatch(manual = false): Promise<number> {
   const usedPacks = new Set(lines.map((l) => slash(l.folder).split('/')[0]))
   for (const f of folders) {
     const fk = slash(f.folder)
-    // folders made by Misc. Editor / MEGA EDITOR / this app are named "<teamId>_<Name>": if map.txt already gives that id this folder, it is right
-    const pre = /^(\d+)_(.*)$/.exec(f.leaf)
+    // folders made by Kitserver GDB / Misc. Editor / this app are named "<teamId> <Name>" or "<teamId>_<Name>": if map.txt already gives that id this folder, it is right
+    const pre = /^(\d+)[\s_-]+(.*)$/.exec(f.leaf)
     if (pre && eff.get(Number(pre[1])) === fk) continue
     const leaf = pre ? pre[2] : f.leaf
     const exact = exactMatches(leaf, teams)

@@ -13,7 +13,7 @@ import { Library } from './ui/Library'
 import { Settings } from './ui/Settings'
 import { Footer, KofiButton } from './ui/Footer'
 import { UpdateModal, checkForUpdates } from './ui/UpdateModal'
-import { WorldMismatchModal, checkWorldMismatch } from './ui/WorldMismatch'
+import { WorldMismatchModal } from './ui/WorldMismatch'
 import { setLang } from './i18n'
 import { Competitions } from './ui/Competitions'
 import { Scoreboards } from './ui/Scoreboards'
@@ -107,9 +107,8 @@ export function App(): JSX.Element {
   const hasSettings = useApp((s) => !!s.settings)
   const autoUpd = useApp((s) => s.settings?.autoUpdateCheck ?? true)
   useEffect(() => { if (hasSettings && autoUpd) void checkForUpdates(false, () => undefined) }, [hasSettings]) // eslint-disable-line react-hooks/exhaustive-deps
-  // stored kits whose team id changed in the game (world update): once per start, when the game is loaded
-  const gameReady = useApp((s) => !!s.status)
-  useEffect(() => { if (gameReady) void checkWorldMismatch() }, [gameReady])
+  // World mismatch check is only relevant to FL 2027 world updates, not fixed PES 6 IDs (0..203).
+  // Kept available manually in Settings > Check team IDs.
   // keyboard shortcuts (ui/shortcuts.ts): the user's own keys come from the settings
   const userKeysSaved = useApp((s) => s.settings?.shortcuts)
   useEffect(() => { installShortcuts(); installSliders() }, [])
