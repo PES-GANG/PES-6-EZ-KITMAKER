@@ -67,3 +67,25 @@ fn alpha_matches_real_kitserver_kits() {
         assert_eq!(pes6_uv_is_opaque(px / 2.0, py / 4.0), opaque, "alpha at ({px}, {py})");
     }
 }
+
+#[test]
+fn shirt_colour_is_a_real_kit_colour_and_neck_shows_the_collar() {
+    use kitcreator_lib::pes6::uv_conv::{median_box_rgb, pes6_to_kit21_rgba};
+    // white shirt with a wide orange centre stripe (Cobresal 2026) and an orange collar strip
+    let n = 1024u32;
+    let mut kit = vec![0u8; (n * n * 4) as usize];
+    for y in 0..n {
+        for x in 0..n {
+            let i = ((y * n + x) * 4) as usize;
+            let orange = (x >= 963 && y < 358) || (x >= 250 && x < 370);
+            kit[i..i + 4].copy_from_slice(if orange { &[209, 78, 10, 255] } else { &[250, 250, 250, 255] });
+        }
+    }
+    // the old per-channel median mixed these into a pink (r~209, g~158, b~146) that is on no kit
+    let c = median_box_rgb(&kit, n, n, 200, 80, 430, 320);
+    assert!(c == [250, 250, 250] || c == [209, 78, 10], "shirt colour {c:?}");
+    // the Comet neck hole (inside of the collar) takes the collar strip, not a fill colour
+    let k21 = pes6_to_kit21_rgba(&kit, n, n);
+    let p = &k21[((990 * 2048 + 1024) * 4) as usize..][..3];
+    assert_eq!(p, &[209, 78, 10], "neck hole at (1024, 990)");
+}

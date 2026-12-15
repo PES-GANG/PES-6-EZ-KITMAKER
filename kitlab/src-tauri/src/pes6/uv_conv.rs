@@ -181,10 +181,19 @@ pub fn median_box_rgb(rgba: &[u8], w: u32, h: u32, x0: u32, y0: u32, x1: u32, y1
     if rs.is_empty() {
         return [200, 200, 200];
     }
-    rs.sort_unstable();
-    gs.sort_unstable();
-    bs.sort_unstable();
-    [rs[rs.len() / 2], gs[gs.len() / 2], bs[bs.len() / 2]]
+    // Dominant colour, not a per-channel median: on a white shirt with an orange stripe the per-channel
+    // median mixes both into a pink that exists nowhere on the kit (it showed in the neck of Cobresal).
+    let mut bins = std::collections::HashMap::<u16, (u32, [u32; 3])>::new();
+    for i in 0..rs.len() {
+        let key = ((rs[i] as u16 >> 3) << 10) | ((gs[i] as u16 >> 3) << 5) | (bs[i] as u16 >> 3);
+        let e = bins.entry(key).or_insert((0, [0; 3]));
+        e.0 += 1;
+        e.1[0] += rs[i] as u32;
+        e.1[1] += gs[i] as u32;
+        e.1[2] += bs[i] as u32;
+    }
+    let (n, sum) = bins.into_values().max_by_key(|(n, _)| *n).unwrap();
+    [(sum[0] / n) as u8, (sum[1] / n) as u8, (sum[2] / n) as u8]
 }
 
 /// Convert a 2048x2048 KitLab RGBA texture into a PES 6 32-bit RGBA `all.png` (`out_size` = 1024 by default).
@@ -312,6 +321,33 @@ pub fn pes6_to_kit21_rgba_sized(pes6_rgba: &[u8], w: u32, h: u32, out_size: u32)
         }
     }
 
+    // Neck hole (KitLab `NECK_HOLE`, Comet x 888..1156, y 900..1070): no PES 6 texel lands there, but the Comet
+    // collar models show it as the inside of the collar. PES 6 draws the collar from the strip at x 963..1024,
+    // so fill it with that strip (along the neck = strip length, across = strip width).
+    let neck_rgba = |xf: f32, yf: f32| -> Option<[u8; 3]> {
+        let inside = xf >= 888.0 && xf < 1156.0 && yf >= 900.0 && yf < 1070.0
+            && !(yf < 920.0 && (xf < 893.0 || xf >= 1151.0));
+        if !inside {
+            return None;
+        }
+        let t = (xf - 888.0) / (1156.0 - 888.0);
+        let s = (yf - 900.0) / (1070.0 - 900.0);
+        Some(sample_rgb(pes6_rgba, w, h, (968.0 + s * 50.0) * sx, (6.0 + t * 348.0) * sy))
+    };
+    for y in sc_k(900.0, k)..sc_k(1070.0, k).min(out_h) {
+        let yf = (y as f32 + 0.5) / k;
+        for x in sc_k(888.0, k)..sc_k(1156.0, k).min(out_w) {
+            let i = (y * out_w + x) as usize;
+            if covered[i] {
+                continue;
+            }
+            if let Some(rgb) = neck_rgba((x as f32 + 0.5) / k, yf) {
+                out[i * 4..i * 4 + 3].copy_from_slice(&rgb);
+                covered[i] = true;
+            }
+        }
+    }
+
     // Bleed a few texels past the island edges so mip-maps and seams never show the background
     let passes = ((out_w as f32 / 512.0).ceil() as u32).max(1) * 2;
     for _ in 0..passes {
@@ -347,6 +383,11 @@ pub fn pes6_to_kit21_rgba_sized(pes6_rgba: &[u8], w: u32, h: u32, out_size: u32)
         }
     }
     out
+}
+
+#[inline]
+fn sc_k(v: f32, k: f32) -> u32 {
+    (v * k).floor().max(0.0) as u32
 }
 
 /// Fills a triangle given as ([comet_x, comet_y] in output px, [pes6_x, pes6_y] in 1024 px) vertices.
