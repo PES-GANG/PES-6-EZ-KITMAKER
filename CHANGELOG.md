@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.7
+- **Collar no longer pink** (`uv_conv.rs`): the Comet neck hole (inside of the collar models) now takes the PES 6 collar strip (`x 963..1024`), so collar details show in the 3D view like in game. Found on Cobresal 2026 (PECH patch `pa-2`).
+- Kit base colours use the **dominant colour** instead of a per-channel median, which mixed white + orange into a pink that is on no kit (used for background fill, radar colour and shorts colour).
+- Checked by rendering Cobresal 2026 on the bundled Comet shirt/sleeve/collar models: HOTEL and the mining logos on the upper back, BAILAC on the lower back, as in game.
+
 ## 0.2.6
 - **Fixed PES 6 kit calibration** (`uv_conv.rs`): kits that look right in game no longer look wrong in KitLab, and exported `all.png` files land where PES 6 draws them. The hand-written rectangle mapping of 0.2.4/0.2.5 is replaced by a measured UV mesh (`pes6_uv_mesh.bin.z`, 61 KB, 20 islands on an 8 px grid) built by `scripts/pes6_uv_mesh.py`:
   - Short sleeves (`y 644..792`) and long sleeves (`y 796..1020`) are separate islands; 0.2.5 painted both into one stretched strip with a jump at the elbow.
