@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.6
+- **Fixed PES 6 kit calibration** (`uv_conv.rs`): kits that look right in game no longer look wrong in KitLab, and exported `all.png` files land where PES 6 draws them. The hand-written rectangle mapping of 0.2.4/0.2.5 is replaced by a measured UV mesh (`pes6_uv_mesh.bin.z`, 61 KB, 20 islands on an 8 px grid) built by `scripts/pes6_uv_mesh.py`:
+  - Short sleeves (`y 644..792`) and long sleeves (`y 796..1020`) are separate islands; 0.2.5 painted both into one stretched strip with a jump at the elbow.
+  - Shorts legs are 480 px wide (player's left leg `x 316..796`, right leg wraps `x 796..960 + 0..316`), not two 456 px legs side by side; the outer side sits under the body side seam.
+  - Body front spans `x ~40..535` (centre ~285), the back `x ~535..963` wrapping to `x 0..40`; the shoulder pieces (`x 0..130`, `505..625`) are the shoulder tops of the shirt.
+  - Socks: first copy `y 645..828` = left sock, second `y 837..1020` = right sock.
+  - Alpha: the real Kitserver mask (~49k transparent texels: neck, armholes, gaps) instead of a neck ellipse (~3k).
+- New `tests/pes6_uv_calibration.rs`: logo and seam positions measured on real The Den `all.png` kits (Arsenal, Liverpool, Man City, Brentford) must land on KitLab's logo spots.
+
 ## 0.2.5
 - **Recalibrated bidirectional PES 6 `all.png` ↔ KitLab 2048×2048 UV conversion** (`uv_conv.rs`) against Comet `.glb` 3D meshes (`uv.ts`), `Conocimiento-PES6` doc 14, and real PES 6 HD kits (Chile, Arsenal, Boca Juniors, Barcelona):
   - Added **short-sleeve** UV mapping (`x 490..762` & `1286..1558`, `y 684..1218` ↔ PES 6 `v 216→162`), which was previously unpainted, and two-stage **long-sleeve** mapping (upper arm `v 216→162` + forearm `v 218→255.5`).
